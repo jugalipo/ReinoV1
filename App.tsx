@@ -3910,7 +3910,7 @@ Ejemplo de respuesta en "text":
         const currentFoodScore = getCurrentMonthlyFoodScore();
         const isFoodPleno = currentFoodScore >= 200;
         return (
-          <div className={`flex flex-col min-h-screen lg:min-h-0 max-w-md lg:max-w-none mx-auto bg-stone-950 p-6 lg:p-0 relative ${!hideFloatingButtons ? 'pb-28 lg:pb-0' : ''}`}>
+          <div className={`flex flex-col min-h-screen lg:min-h-0 max-w-md lg:max-w-none mx-auto bg-stone-950 p-6 lg:p-0 relative ${!hideFloatingButtons ? 'pb-24 lg:pb-0' : ''}`}>
             <div className="flex flex-col lg:hidden">
             <header className="mb-6 mt-4 flex justify-between items-center w-full gap-2">
               {/* Small Streak Dial in Header */}
@@ -4535,40 +4535,18 @@ Ejemplo de respuesta en "text":
       <div className="max-w-md lg:max-w-none mx-auto bg-stone-950 min-h-screen lg:min-h-0 shadow-2xl overflow-hidden relative border-x lg:border-x-0 border-stone-900">
         {renderView()}
 
-        {/* Fixed Bottom Footer: Botón único dividido en 2 partes flotantes (Solo móvil: lg:hidden) */}
+        {/* Botón circular flotante de Tareas en la esquina inferior derecha (Solo móvil: lg:hidden) */}
         {!hideFloatingButtons && (
-          <div className="lg:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-stone-900/90 backdrop-blur-md border-t border-stone-800 border-x border-stone-900 px-4 py-3 z-[90] shadow-[0_-8px_30px_rgba(0,0,0,0.6)]">
-            <div className="w-full flex items-stretch bg-stone-950/70 border border-stone-800/90 rounded-2xl p-1 shadow-inner divide-x divide-stone-800/80">
-              {/* Botón 1: Inicio */}
-              <button 
-                type="button"
-                onClick={() => setView('home')}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl transition-all active:scale-95 font-bold text-xs uppercase tracking-tight cursor-pointer ${
-                  view === 'home'
-                    ? 'bg-purple-950/60 text-purple-300 border border-purple-500/30 shadow-sm'
-                    : 'text-stone-400 hover:text-stone-200 hover:bg-stone-900/50'
-                }`}
-                title="Inicio"
-              >
-                <Home className="w-4 h-4 shrink-0" />
-                <span>Inicio</span>
-              </button>
-
-              {/* Botón 2: Tareas */}
-              <button 
-                type="button"
-                onClick={() => setView('tasks')}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl transition-all active:scale-95 font-bold text-xs uppercase tracking-tight cursor-pointer ${
-                  view === 'tasks'
-                    ? 'bg-purple-950/60 text-purple-300 border border-purple-500/30 shadow-sm'
-                    : 'text-stone-400 hover:text-stone-200 hover:bg-stone-900/50'
-                }`}
-                title="Tareas activas"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Tareas</span>
-              </button>
-            </div>
+          <div className="lg:hidden fixed bottom-5 left-1/2 -translate-x-1/2 w-full max-w-md px-5 flex justify-end pointer-events-none z-[90]">
+            <button
+              type="button"
+              onClick={() => setView('tasks')}
+              aria-label="Tareas"
+              title="Tareas"
+              className="pointer-events-auto w-14 h-14 rounded-full bg-stone-900/95 hover:bg-stone-800 border border-stone-700/80 text-purple-300 hover:text-purple-200 flex items-center justify-center shadow-[0_8px_30px_rgba(0,0,0,0.75)] backdrop-blur-md transition-all active:scale-90 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
+            >
+              <CheckCircle2 className="w-7 h-7" />
+            </button>
           </div>
         )}
       </div>
