@@ -121,6 +121,51 @@
         overscroll-behavior: contain;
         background: rgba(0, 0, 0, 0.85);
       }
+      /* Minimalist swipeable tasks carousel (Modern Web Guidance) */
+      .tasks-carousel-track {
+        display: flex;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+        touch-action: manipulation;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+      .tasks-carousel-track::-webkit-scrollbar {
+        display: none;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .tasks-carousel-track {
+          scroll-behavior: smooth;
+        }
+      }
+      .tasks-carousel-slide {
+        flex: 0 0 100%;
+        scroll-snap-align: center;
+        scroll-snap-stop: always;
+      }
+      .tasks-carousel-track[data-loop="true"] > :first-child {
+        order: clamp(0, var(--current) - (var(--children-count, sibling-count()) - 3), 1);
+      }
+      .tasks-carousel-track[data-loop="true"] > :last-child {
+        order: calc(-1 * clamp(0, 2 - var(--current), 1));
+      }
+      /* Weekly tasks disclosure (<details>) */
+      .weekly-details > summary {
+        list-style: none;
+      }
+      .weekly-details > summary::-webkit-details-marker {
+        display: none;
+      }
+      .weekly-details > summary .weekly-chevron {
+        transition: transform 0.2s ease;
+      }
+      .weekly-details[open] > summary .weekly-chevron {
+        transform: rotate(90deg);
+      }
+      .weekly-details::details-content {
+        interpolate-size: allow-keywords;
+      }
     </style>
   <script type="importmap">
 {

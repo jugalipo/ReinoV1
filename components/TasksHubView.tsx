@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AppData, ViewState } from '../types';
-import { ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Timer } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { getCanonicalHunoShortcut } from '../App';
@@ -48,10 +48,26 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
   data,
   onUpdateData,
   onBack,
-  onNavigate
 }) => {
   const [dailyFocus, setDailyFocus] = useState<{ date: string; text: string; completed: boolean } | null>(null);
   const [injectedFronts, setInjectedFronts] = useState<DailyFrontsState | null>(null);
+  const [frontsLoaded, setFrontsLoaded] = useState(false);
+
+  // Orden estable durante la sesión para que al marcar una tarea en verde no salte a otra tarjeta
+  const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
+  const hasInteractedRef = useRef(false);
+
+  // Estado del carrusel
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
+  const pendingTargetIndexRef = useRef<number | null>(null);
+  const isParkingRef = useRef(false);
+  const settledIndexRef = useRef(0);
+
+  // Temporizador de 3 minutos (idéntico al antiguo Modo Enfoque)
+  const [timerEndTime, setTimerEndTime] = useState<number | null>(null);
+  const [timerProgress, setTimerProgress] = useState<number>(0);
 
   // Escuchar Foco Ineludible de Hoy
   useEffect(() => {
@@ -82,25 +98,116 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
         } else {
           setInjectedFronts(null);
         }
+        setFrontsLoaded(true);
       }, (err) => {
         console.warn('Firestore daily_fronts onSnapshot error:', err);
+        setFrontsLoaded(true);
       });
       return () => unsub();
     } catch (e) {
       console.warn('Error listening to daily_fronts:', e);
+      setFrontsLoaded(true);
     }
   }, []);
 
+  // Temporizador de 3 minutos con aviso sonoro Web Audio
+  useEffect(() => {
+    if (!timerEndTime) {
+      setTimerProgress(0);
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const totalDuration = 3 * 60 * 1000;
+      const remaining = timerEndTime - now;
+
+      if (remaining <= 0) {
+        setTimerEndTime(null);
+        setTimerProgress(0);
+        clearInterval(interval);
+
+        try {
+          const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioContextClass) {
+            const ctx = new AudioContextClass();
+            const nowTime = ctx.currentTime;
+
+            const playTone = (time: number, freq: number, duration: number) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(freq, time);
+
+              gain.gain.setValueAtTime(0, time);
+              gain.gain.linearRampToValueAtTime(0.5, time + 0.05);
+              gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
+
+              osc.start(time);
+              osc.stop(time + duration);
+            };
+
+            playTone(nowTime, 587.33, 0.3);
+            playTone(nowTime + 0.2, 587.33, 0.3);
+            playTone(nowTime + 0.4, 880.00, 0.8);
+          }
+        } catch (err) {
+          console.error('Failed to play timer audio:', err);
+        }
+      } else {
+        const elapsed = totalDuration - remaining;
+        setTimerProgress(Math.max(0, Math.min(1.0, elapsed / totalDuration)));
+      }
+    }, 250);
+
+    return () => clearInterval(interval);
+  }, [timerEndTime]);
+
+  const toggleTimer = () => {
+    if (timerEndTime) {
+      setTimerEndTime(null);
+      setTimerProgress(0);
+    } else {
+      try {
+        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioContextClass) {
+          const dummyCtx = new AudioContextClass();
+          if (dummyCtx.state === 'suspended') {
+            dummyCtx.resume();
+          }
+          const osc = dummyCtx.createOscillator();
+          const gain = dummyCtx.createGain();
+          osc.connect(gain);
+          gain.connect(dummyCtx.destination);
+          gain.gain.setValueAtTime(0.0001, dummyCtx.currentTime);
+          osc.start(0);
+          osc.stop(0.01);
+        }
+      } catch (e) {
+        console.warn('Failed to warm up AudioContext:', e);
+      }
+
+      setTimerEndTime(Date.now() + 3 * 60 * 1000);
+      setTimerProgress(0);
+    }
+  };
+
   const todayStr = new Date().toISOString().split('T')[0];
 
-  // Alternar el foco diario en Firestore
+  // Alternar el foco diario en Firestore (con actualización optimista inmediata)
   const toggleDailyFocus = async () => {
     if (!dailyFocus) return;
+    hasInteractedRef.current = true;
+    const nextCompleted = !dailyFocus.completed;
+    setDailyFocus(prev => (prev ? { ...prev, completed: nextCompleted } : prev));
     try {
       const focusRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_focus');
       await setDoc(focusRef, {
         ...dailyFocus,
-        completed: !dailyFocus.completed,
+        completed: nextCompleted,
         updatedAt: Date.now()
       }, { merge: true });
     } catch (e) {
@@ -108,7 +215,7 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     }
   };
 
-  // Helper de sincronización: commitea el Huno en AppData SIN alterar las subtareas internas de trenes, setas ni roble
+  // Helper de sincronización: commitea el Huno en AppData SIN alterar subtareas internas
   const syncHunoState = (targetCompleted: boolean, matchFn: (huno: typeof data.hunos[0]) => boolean) => {
     const todayKey = new Date().toDateString();
     const targetHuno = (data.hunos || []).find(matchFn);
@@ -131,27 +238,32 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     });
   };
 
-  // Guardar cambio de estado en Firestore para el frente inyectado
+  // Guardar cambio de estado en Firestore para el frente inyectado (con actualización optimista inmediata)
   const updateInjectedFrontStatus = async (
     frontKey: 'tren' | 'seta' | 'roble' | 'yunque' | 'leones' | 'brotes' | 'gimnasia' | 'lectura' | 'nubes',
     newCompleted: boolean
   ) => {
+    hasInteractedRef.current = true;
+    const baseFronts = injectedFronts?.date === todayStr && injectedFronts?.fronts ? injectedFronts.fronts : {};
+    const currentItem = baseFronts[frontKey] || { text: '', completed: false };
+    const nextState: DailyFrontsState = {
+      date: todayStr,
+      fronts: {
+        ...baseFronts,
+        [frontKey]: {
+          ...currentItem,
+          completed: newCompleted
+        }
+      }
+    };
+
+    setInjectedFronts(nextState);
+
     try {
       const frontsRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_fronts');
-      const prevData = injectedFronts || { date: todayStr, fronts: {} };
-      const currentItem = prevData.fronts?.[frontKey] || { text: '', completed: false };
-
       await setDoc(frontsRef, {
-        ...prevData,
-        date: prevData.date || todayStr,
-        updatedAt: Date.now(),
-        fronts: {
-          ...prevData.fronts,
-          [frontKey]: {
-            ...currentItem,
-            completed: newCompleted
-          }
-        }
+        ...nextState,
+        updatedAt: Date.now()
       }, { merge: true });
     } catch (e) {
       console.error(`Error actualizando frente inyectado ${frontKey}:`, e);
@@ -382,13 +494,199 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     }
   ];
 
-  // ORDENACIÓN: PENDIENTES ARRIBA, CUMPLIDOS ABAJO
-  const sortedFronts = [...dailyFronts].sort((a, b) => {
-    if (a.completed === b.completed) return 0;
-    return a.completed ? 1 : -1;
-  });
+  // Fija el orden inicial (pendientes primero, cumplidas al final) una vez cargados los frentes
+  useEffect(() => {
+    if (!frontsLoaded || hasInteractedRef.current) return;
+    const sorted = [...dailyFronts]
+      .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
+      .map(item => item.id);
+    setOrderedIds(sorted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frontsLoaded, dailyFocus?.date, injectedFronts?.date]);
 
-  // Metas semanales para la cabecera
+  const orderedFronts: FrontTaskItem[] = orderedIds
+    ? [
+        ...orderedIds
+          .map(id => dailyFronts.find(f => f.id === id))
+          .filter((f): f is FrontTaskItem => Boolean(f)),
+        ...dailyFronts.filter(f => !orderedIds.includes(f.id))
+      ]
+    : [...dailyFronts].sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1));
+
+  const slideCount = orderedFronts.length;
+  const shouldLoop = slideCount >= 3;
+
+  // Encuentra el índice DOM del slide más cercano al centro actual del track
+  const getNearestDomIndex = useCallback((): number => {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const slides = Array.from(track.children) as HTMLElement[];
+    if (slides.length === 0) return 0;
+    const trackCenter = track.scrollLeft + track.clientWidth / 2;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    slides.forEach((slide, idx) => {
+      const slideCenter = slide.offsetLeft + slide.offsetWidth / 2;
+      const dist = Math.abs(slideCenter - trackCenter);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }, []);
+
+  // Estaciona el primer o último slide mediante CSS `order` y compensa scrollLeft sin parpadeo
+  const parkForIndex = useCallback((idx: number, lockOverflow = true) => {
+    const track = trackRef.current;
+    if (!track || !shouldLoop) return;
+    const slides = Array.from(track.children) as HTMLElement[];
+    const activeSlide = slides[idx];
+    if (!activeSlide) return;
+
+    const prevCurrent = track.style.getPropertyValue('--current');
+    if (prevCurrent === String(idx)) return;
+
+    isParkingRef.current = true;
+    const beforeLeft = activeSlide.offsetLeft;
+    const prevSnap = track.style.scrollSnapType;
+    const prevBehavior = track.style.scrollBehavior;
+
+    track.style.scrollSnapType = 'none';
+    track.style.scrollBehavior = 'auto';
+    if (lockOverflow) {
+      track.style.overflowX = 'hidden';
+    }
+
+    track.style.setProperty('--current', String(idx));
+
+    const afterLeft = activeSlide.offsetLeft;
+    const delta = afterLeft - beforeLeft;
+    if (delta !== 0) {
+      track.scrollLeft += delta;
+    }
+
+    track.style.scrollSnapType = prevSnap;
+    track.style.scrollBehavior = prevBehavior;
+
+    if (lockOverflow) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (trackRef.current) {
+            trackRef.current.style.overflowX = '';
+          }
+          isParkingRef.current = false;
+        });
+      });
+    } else {
+      isParkingRef.current = false;
+    }
+  }, [shouldLoop]);
+
+  // Inicializa --children-count (fallback si sibling-count() no existe) y parking inicial en slide 0
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || slideCount === 0) return;
+
+    if (shouldLoop && typeof CSS !== 'undefined' && !CSS.supports('order: sibling-count()')) {
+      track.style.setProperty('--children-count', String(slideCount));
+    }
+
+    if (shouldLoop) {
+      track.style.removeProperty('--current');
+      track.scrollTo({ left: 0, behavior: 'auto' });
+      parkForIndex(0, false);
+    } else {
+      track.scrollTo({ left: 0, behavior: 'auto' });
+    }
+    settledIndexRef.current = 0;
+    setCurrentIndex(0);
+  }, [slideCount, shouldLoop, parkForIndex]);
+
+  // Escucha fin de desplazamiento (`scrollend` con fallback debounced) para estacionar y anunciar
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+
+    let debounceTimer: number | null = null;
+    const supportsScrollEnd = 'onscrollend' in window;
+
+    const handleSettled = () => {
+      if (isParkingRef.current) return;
+      const nearest = getNearestDomIndex();
+      pendingTargetIndexRef.current = null;
+      setCurrentIndex(nearest);
+
+      if (shouldLoop) {
+        parkForIndex(nearest, true);
+      }
+
+      if (nearest !== settledIndexRef.current) {
+        settledIndexRef.current = nearest;
+        const item = orderedFronts[nearest];
+        if (item) {
+          setAnnouncement(`Tarea ${nearest + 1} de ${slideCount}: ${item.taskText}`);
+        }
+      }
+    };
+
+    const onScroll = () => {
+      if (isParkingRef.current) return;
+      if (!supportsScrollEnd) {
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(handleSettled, 120);
+      }
+    };
+
+    if (supportsScrollEnd) {
+      track.addEventListener('scrollend', handleSettled);
+    }
+    track.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      if (supportsScrollEnd) {
+        track.removeEventListener('scrollend', handleSettled);
+      }
+      track.removeEventListener('scroll', onScroll);
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+    };
+  }, [getNearestDomIndex, parkForIndex, shouldLoop, slideCount, orderedFronts]);
+
+  // Navegación por flechas laterales en orden visual
+  const navigateCarousel = (direction: -1 | 1) => {
+    const track = trackRef.current;
+    if (!track || slideCount <= 1) return;
+
+    const slides = Array.from(track.children) as HTMLElement[];
+    const visualSlides = slides
+      .map((el, domIndex) => ({ el, domIndex, left: el.offsetLeft }))
+      .sort((a, b) => a.left - b.left);
+
+    const baseDomIndex = pendingTargetIndexRef.current ?? getNearestDomIndex();
+    const currentVisualPos = visualSlides.findIndex(s => s.domIndex === baseDomIndex);
+    if (currentVisualPos === -1) return;
+
+    let targetVisualPos = currentVisualPos + direction;
+    if (targetVisualPos < 0) {
+      targetVisualPos = shouldLoop ? visualSlides.length - 1 : 0;
+    } else if (targetVisualPos >= visualSlides.length) {
+      targetVisualPos = shouldLoop ? 0 : visualSlides.length - 1;
+    }
+
+    const target = visualSlides[targetVisualPos];
+    if (!target) return;
+
+    pendingTargetIndexRef.current = target.domIndex;
+    setCurrentIndex(target.domIndex);
+
+    const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    track.scrollTo({
+      left: target.left,
+      behavior: prefersReduced ? 'auto' : 'smooth'
+    });
+  };
+
+  // Metas semanales para el recuadro colapsable superior
   const weeklyLeones = data.weeklyGoals?.leones?.text?.trim() || 'Subir voluminoso Wallapop';
   const weeklyRoble = data.weeklyGoals?.forjas?.text?.trim() || 'Estatutos CBT PDF';
   const weeklyYunque = data.weeklyGoals?.puerto?.text?.trim() || 'Plan Códice Dagda';
@@ -416,149 +714,213 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     });
   };
 
-  const getFrontItemClass = (item: FrontTaskItem) => {
-    if (item.completed) {
-      switch (item.category) {
-        case 'foco':
-          return 'bg-amber-500/25 border-amber-500/70 text-amber-100 shadow-sm shadow-amber-950/20';
-        case 'trains':
-          return 'bg-sky-500/25 border-sky-500/70 text-sky-100 shadow-sm shadow-sky-950/20';
-        case 'sets':
-          return 'bg-purple-500/25 border-purple-500/70 text-purple-100 shadow-sm shadow-purple-950/20';
-        case 'roble':
-          return 'bg-emerald-500/25 border-emerald-500/70 text-emerald-100 shadow-sm shadow-emerald-950/20';
-        case 'yunque':
-          return 'bg-blue-500/25 border-blue-500/70 text-blue-100 shadow-sm shadow-blue-950/20';
-        case 'leones':
-          return 'bg-amber-500/25 border-amber-500/70 text-amber-100 shadow-sm shadow-amber-950/20';
-        case 'love':
-          return 'bg-rose-500/25 border-rose-500/70 text-rose-100 shadow-sm shadow-rose-950/20';
-        case 'workout':
-          return 'bg-orange-500/25 border-orange-500/70 text-orange-100 shadow-sm shadow-orange-950/20';
-        case 'read':
-          return 'bg-emerald-500/25 border-emerald-500/70 text-emerald-100 shadow-sm shadow-emerald-950/20';
-        case 'projects':
-          return 'bg-cyan-500/25 border-cyan-500/70 text-cyan-100 shadow-sm shadow-cyan-950/20';
-        default:
-          return 'bg-emerald-500/25 border-emerald-500/70 text-emerald-100 shadow-sm shadow-emerald-950/20';
-      }
-    }
-    if (item.category === 'foco') {
-      return 'bg-gradient-to-r from-amber-950/30 via-stone-900 to-stone-900 border-amber-500/50 hover:border-amber-400/70 text-stone-100 shadow-sm';
-    }
-    return 'bg-stone-900/90 border-stone-800 hover:border-stone-700 text-stone-200 shadow-sm';
-  };
+  const ringCircumference = 2 * Math.PI * 100;
 
   return (
-    <div className="flex flex-col min-h-screen max-w-md mx-auto bg-stone-950 p-4 pb-28 text-stone-200">
-      {/* Cabecera Principal */}
-      <header className="flex items-center justify-between mb-4 pt-1 border-b border-stone-800/80 pb-3">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="p-2 hover:bg-stone-900 rounded-xl text-stone-400 hover:text-stone-100 transition-colors cursor-pointer"
-            title="Volver al inicio"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <h1 className="text-xl font-black text-stone-100 flex items-center gap-2 tracking-tight">
-              <CheckCircle2 className="w-5 h-5 text-purple-400" />
-              Cuadro de Mando
-            </h1>
+    <div className="fixed inset-0 max-w-md mx-auto z-[200] bg-stone-950 flex flex-col p-6 animate-in fade-in duration-300 lg:my-8 lg:rounded-3xl lg:border lg:border-stone-800 lg:shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden text-stone-200">
+      {/* Cabecera minimalista: Recuadro colapsable de Tareas Semanales + botón X */}
+      <header className="flex items-start justify-between gap-3 pb-2 mb-2 relative z-30 shrink-0">
+        <details className="weekly-details relative flex-1 min-w-0">
+          <summary className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-stone-900/90 hover:bg-stone-800/90 border border-stone-800 text-stone-200 text-xs font-black uppercase tracking-widest cursor-pointer select-none transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500">
+            <ChevronRight className="weekly-chevron w-3.5 h-3.5 text-stone-400 shrink-0" />
+            <span>Tareas semanales</span>
+          </summary>
+
+          <div className="absolute left-0 right-0 top-full mt-2 z-40 bg-stone-950/95 backdrop-blur-md border border-stone-800 rounded-2xl p-2 shadow-[0_12px_40px_rgba(0,0,0,0.85)] flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleWeeklyGoal('leones')}
+              className={`w-full py-2 px-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer transition-all active:scale-[0.99] ${
+                isWeeklyLeonesDone
+                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-100'
+                  : 'bg-stone-900/90 border-stone-800 hover:border-stone-700 text-stone-200'
+              }`}
+              title="Alternar meta Leones"
+            >
+              <span className="text-lg select-none shrink-0">🦁</span>
+              <span className={`text-xs sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
+                isWeeklyLeonesDone ? 'line-through text-emerald-200/90' : 'text-stone-100'
+              }`}>
+                {weeklyLeones}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleWeeklyGoal('forjas')}
+              className={`w-full py-2 px-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer transition-all active:scale-[0.99] ${
+                isWeeklyRobleDone
+                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-100'
+                  : 'bg-stone-900/90 border-stone-800 hover:border-stone-700 text-stone-200'
+              }`}
+              title="Alternar meta Roble"
+            >
+              <span className="text-lg select-none shrink-0">🌳</span>
+              <span className={`text-xs sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
+                isWeeklyRobleDone ? 'line-through text-emerald-200/90' : 'text-stone-100'
+              }`}>
+                {weeklyRoble}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleWeeklyGoal('puerto')}
+              className={`w-full py-2 px-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer transition-all active:scale-[0.99] ${
+                isWeeklyYunqueDone
+                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-100'
+                  : 'bg-stone-900/90 border-stone-800 hover:border-stone-700 text-stone-200'
+              }`}
+              title="Alternar meta Yunque"
+            >
+              <span className="text-lg select-none shrink-0">🚢</span>
+              <span className={`text-xs sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
+                isWeeklyYunqueDone ? 'line-through text-emerald-200/90' : 'text-stone-100'
+              }`}>
+                {weeklyYunque}
+              </span>
+            </button>
           </div>
-        </div>
+        </details>
+
+        <button
+          type="button"
+          onClick={onBack}
+          className="p-2 hover:bg-stone-900 rounded-xl transition-colors active:scale-95 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500"
+          aria-label="Salir"
+          title="Salir"
+        >
+          <X className="w-5 h-5 text-stone-400 hover:text-stone-200" />
+        </button>
       </header>
 
-      <div className="space-y-5">
-        {/* Metas Semanales compactas apiladas directamente sin envoltorio */}
-        <div className="flex flex-col gap-1.5">
-          {/* Meta 1: Leones */}
-          <div
-            onClick={() => toggleWeeklyGoal('leones')}
-            className={`w-full py-1.5 px-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-all active:scale-[0.99] ${
-              isWeeklyLeonesDone
-                ? 'bg-amber-500/25 border-amber-500/70 text-amber-100 shadow-sm shadow-amber-950/20'
-                : 'bg-stone-950/80 border-stone-800 hover:border-amber-500/50 text-stone-200'
-            }`}
-            title="Alternar estado meta Leones"
-          >
-            <span className="text-lg select-none flex-shrink-0">🦁</span>
-            <span className={`text-[13px] sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
-              isWeeklyLeonesDone ? 'line-through text-amber-200/90' : 'text-stone-100'
-            }`}>
-              {weeklyLeones}
-            </span>
-          </div>
+      {/* Carrusel central deslizable con flechas laterales */}
+      <section
+        className="flex-1 flex flex-col justify-center relative min-h-0"
+        aria-roledescription="carousel"
+        aria-label="Tareas activas de hoy"
+      >
+        {/* Flechas laterales */}
+        {slideCount > 1 && (
+          <div className="absolute inset-x-0 top-[42%] -translate-y-1/2 flex justify-between pointer-events-none z-20">
+            <button
+              type="button"
+              onClick={() => navigateCarousel(-1)}
+              aria-label="Tarea anterior"
+              title="Tarea anterior"
+              className="pointer-events-auto w-11 h-11 rounded-full bg-stone-900/75 hover:bg-stone-800/90 border border-stone-800/80 text-stone-300 hover:text-stone-100 flex items-center justify-center transition-all active:scale-90 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
 
-          {/* Meta 2: Roble */}
-          <div
-            onClick={() => toggleWeeklyGoal('forjas')}
-            className={`w-full py-1.5 px-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-all active:scale-[0.99] ${
-              isWeeklyRobleDone
-                ? 'bg-emerald-500/25 border-emerald-500/70 text-emerald-100 shadow-sm shadow-emerald-950/20'
-                : 'bg-stone-950/80 border-stone-800 hover:border-emerald-500/50 text-stone-200'
-            }`}
-            title="Alternar estado meta Roble"
-          >
-            <span className="text-lg select-none flex-shrink-0">🌳</span>
-            <span className={`text-[13px] sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
-              isWeeklyRobleDone ? 'line-through text-emerald-200/90' : 'text-stone-100'
-            }`}>
-              {weeklyRoble}
-            </span>
+            <button
+              type="button"
+              onClick={() => navigateCarousel(1)}
+              aria-label="Siguiente tarea"
+              title="Siguiente tarea"
+              className="pointer-events-auto w-11 h-11 rounded-full bg-stone-900/75 hover:bg-stone-800/90 border border-stone-800/80 text-stone-300 hover:text-stone-100 flex items-center justify-center transition-all active:scale-90 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400"
+            >
+              <ChevronRight className="w-6 h-6" />
+            </button>
           </div>
+        )}
 
-          {/* Meta 3: Yunque */}
-          <div
-            onClick={() => toggleWeeklyGoal('puerto')}
-            className={`w-full py-1.5 px-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-all active:scale-[0.99] ${
-              isWeeklyYunqueDone
-                ? 'bg-blue-500/25 border-blue-500/70 text-blue-100 shadow-sm shadow-blue-950/20'
-                : 'bg-stone-950/80 border-stone-800 hover:border-blue-500/50 text-stone-200'
-            }`}
-            title="Alternar estado meta Yunque"
-          >
-            <span className="text-lg select-none flex-shrink-0">🚢</span>
-            <span className={`text-[13px] sm:text-sm font-black uppercase tracking-tight leading-tight flex-1 ${
-              isWeeklyYunqueDone ? 'line-through text-blue-200/90' : 'text-stone-100'
-            }`}>
-              {weeklyYunque}
-            </span>
-          </div>
+        {/* Pista horizontal con CSS scroll-snap */}
+        <div
+          ref={trackRef}
+          data-loop={shouldLoop ? 'true' : 'false'}
+          tabIndex={0}
+          role="group"
+          aria-label="Lista de tareas"
+          className="tasks-carousel-track w-full items-center focus-visible:outline-none"
+        >
+          {orderedFronts.map((item, idx) => (
+            <div
+              key={item.id}
+              role="group"
+              aria-roledescription="slide"
+              aria-label={`${idx + 1} de ${slideCount}`}
+              className="tasks-carousel-slide flex flex-col items-center justify-center space-y-7 py-4 px-2"
+            >
+              {/* Círculo gigante central con anillo de progreso de 3 min */}
+              <div className="relative w-56 h-56 flex items-center justify-center shrink-0">
+                <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" aria-hidden="true">
+                  <circle
+                    cx="112"
+                    cy="112"
+                    r="100"
+                    stroke={item.completed ? '#10b981' : '#292524'}
+                    strokeWidth="8"
+                    fill="transparent"
+                    className="transition-colors duration-300"
+                  />
+                  {timerEndTime !== null && (
+                    <circle
+                      cx="112"
+                      cy="112"
+                      r="100"
+                      stroke="#f59e0b"
+                      strokeWidth="8"
+                      fill="transparent"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringCircumference * (1 - timerProgress)}
+                      strokeLinecap="round"
+                      className="transition-all duration-300 ease-linear"
+                    />
+                  )}
+                </svg>
+
+                <button
+                  type="button"
+                  onClick={item.onToggle}
+                  aria-pressed={item.completed}
+                  aria-label={`${item.completed ? 'Desmarcar' : 'Completar'} ${item.taskText}`}
+                  className={`w-44 h-44 rounded-full flex items-center justify-center text-7xl select-none transition-all active:scale-95 duration-300 relative z-10 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                    item.completed
+                      ? 'bg-emerald-500/25 border-2 border-emerald-500/70 text-emerald-300 shadow-[0_0_45px_rgba(16,185,129,0.35)]'
+                      : 'bg-stone-900/50 text-stone-200 hover:bg-stone-900/80 shadow-[0_0_35px_rgba(0,0,0,0.4)]'
+                  }`}
+                >
+                  {item.emoji}
+                </button>
+              </div>
+
+              {/* Explicación de la tarea en tipografía grande legible */}
+              <h2 className={`text-2xl sm:text-[28px] font-black text-center max-w-[18.5rem] sm:max-w-sm px-4 leading-snug tracking-tight transition-colors duration-300 ${
+                item.completed ? 'text-emerald-300' : 'text-stone-100'
+              }`}>
+                {item.taskText}
+              </h2>
+            </div>
+          ))}
         </div>
 
-        {/* LISTA DE FRENTES DIARIOS: 1 por fila apilados */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-black uppercase tracking-widest text-stone-400 flex items-center gap-1.5">
-              <span>Frentes Activos de Hoy</span>
-            </h2>
-            <span className="text-xs font-bold text-stone-400 font-mono">
-              {sortedFronts.filter(f => !f.completed).length} pendientes
-            </span>
-          </div>
+        {/* Anuncio accesible para lectores de pantalla */}
+        <p className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </p>
+      </section>
 
-          <div className="flex flex-col gap-2.5">
-            {sortedFronts.map((item) => (
-              <div
-                key={item.id}
-                onClick={item.onToggle}
-                className={`w-full p-3.5 rounded-2xl border flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.99] ${getFrontItemClass(item)}`}
-                title={item.completed ? 'Marcar pendiente' : 'Marcar completado'}
-              >
-                <span className="text-2xl select-none flex-shrink-0">
-                  {item.emoji}
-                </span>
-                <span className={`text-[15px] sm:text-base font-semibold leading-snug flex-1 ${
-                  item.completed ? 'line-through opacity-90' : 'text-stone-100'
-                }`}>
-                  {item.taskText}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
+      {/* Pie minimalista: icono del temporizador de 3 minutos */}
+      <div className="flex flex-col items-center gap-2 pt-2 mt-auto shrink-0">
+        {slideCount > 1 && (
+          <span className="text-[11px] font-mono text-stone-600 select-none" aria-hidden="true">
+            {currentIndex + 1} / {slideCount}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={toggleTimer}
+          className={`p-3 rounded-full transition-all active:scale-90 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            timerEndTime !== null
+              ? 'bg-amber-500/20 text-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.25)] animate-pulse'
+              : 'bg-stone-900 text-stone-400 hover:text-stone-200'
+          }`}
+          aria-label={timerEndTime !== null ? 'Cancelar temporizador de 3 minutos' : 'Iniciar temporizador de 3 minutos'}
+          title={timerEndTime !== null ? 'Cancelar Temporizador de 3 min' : 'Iniciar Temporizador de 3 min'}
+        >
+          <Timer className="w-6 h-6" />
+        </button>
       </div>
     </div>
   );

@@ -1260,7 +1260,6 @@ function App() {
   const [formDiaryContent, setFormDiaryContent] = useState<string>('');
   const [formBitacoraContent, setFormBitacoraContent] = useState<string>('');
   const [bitacoraDateTarget, setBitacoraDateTarget] = useState<'yesterday' | 'today'>('yesterday');
-  const [focusCameFromTelon, setFocusCameFromTelon] = useState<boolean>(false);
   const [formEnergy, setFormEnergy] = useState<number | null>(null);
   const [formMovieWatched, setFormMovieWatched] = useState<boolean>(false);
   const [formMovieNote, setFormMovieNote] = useState<string>('');
@@ -1458,7 +1457,6 @@ function App() {
       setModoTelonActive(false);
       setTelonDismissed(true);
       setSessionHandledFoodDates([]);
-      setFocusCameFromTelon(false);
     }
   };
 
@@ -1497,20 +1495,9 @@ function App() {
     }
   };
 
-  // Focus States
-  const [showFocusModal, setShowFocusModal] = useState(false);
-  const [dailyFocus, setDailyFocus] = useState<{ date: string; text: string; completed: boolean } | null>(null);
-  const [dailyFronts, setDailyFronts] = useState<any | null>(null);
-
   const [bosqueWeeklyMinutes, setBosqueWeeklyMinutes] = useState(0);
   const [bosqueTrainedToday, setBosqueTrainedToday] = useState(false);
   const [bosqueExercises, setBosqueExercises] = useState<{date: string, duration: number}[]>([]);
-  const [focusLoading, setFocusLoading] = useState(false);
-  const [focusRecommendation, setFocusRecommendation] = useState<string | null>(null);
-  const [focusRecommendedTaskId, setFocusRecommendedTaskId] = useState<string | null>(null);
-  const [rejectedFocusTaskIds, setRejectedFocusTaskIds] = useState<string[]>([]);
-  const [focusTimerEndTime, setFocusTimerEndTime] = useState<number | null>(null);
-  const [focusTimerProgress, setFocusTimerProgress] = useState<number>(0);
 
   // Check Telón on initial load
   useEffect(() => {
@@ -1685,94 +1672,6 @@ Ejemplo de respuesta en "text":
     }
   };
 
-  useEffect(() => {
-    if (!focusTimerEndTime) {
-      setFocusTimerProgress(0);
-      return;
-    }
-
-    const interval = setInterval(() => {
-      const now = Date.now();
-      const totalDuration = 3 * 60 * 1000; // 3 minutes
-      const remaining = focusTimerEndTime - now;
-
-      if (remaining <= 0) {
-        setFocusTimerEndTime(null);
-        setFocusTimerProgress(0);
-        clearInterval(interval);
-        
-        // Play notification chime using Web Audio API (Synthesizer)
-        try {
-          const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioContextClass) {
-            const ctx = new AudioContextClass();
-            const nowTime = ctx.currentTime;
-            
-            const playTone = (time: number, freq: number, duration: number) => {
-              const osc = ctx.createOscillator();
-              const gain = ctx.createGain();
-              osc.connect(gain);
-              gain.connect(ctx.destination);
-              
-              osc.type = 'sine';
-              osc.frequency.setValueAtTime(freq, time);
-              
-              gain.gain.setValueAtTime(0, time);
-              gain.gain.linearRampToValueAtTime(0.5, time + 0.05);
-              gain.gain.exponentialRampToValueAtTime(0.001, time + duration);
-              
-              osc.start(time);
-              osc.stop(time + duration);
-            };
-            
-            // Nice triple notification beep
-            playTone(nowTime, 587.33, 0.3); // D5
-            playTone(nowTime + 0.2, 587.33, 0.3);
-            playTone(nowTime + 0.4, 880.00, 0.8); // A5
-          }
-        } catch (err) {
-          console.error("Failed to play focus timer audio:", err);
-        }
-      } else {
-        const elapsed = totalDuration - remaining;
-        const progress = Math.max(0, Math.min(1.0, elapsed / totalDuration));
-        setFocusTimerProgress(progress);
-      }
-    }, 250);
-
-    return () => clearInterval(interval);
-  }, [focusTimerEndTime]);
-
-  const toggleFocusTimer = () => {
-    if (focusTimerEndTime) {
-      setFocusTimerEndTime(null);
-      setFocusTimerProgress(0);
-    } else {
-      // Warm up Web Audio context to allow locked/background audio playback
-      try {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioContextClass) {
-          const dummyCtx = new AudioContextClass();
-          if (dummyCtx.state === 'suspended') {
-            dummyCtx.resume();
-          }
-          const osc = dummyCtx.createOscillator();
-          const gain = dummyCtx.createGain();
-          osc.connect(gain);
-          gain.connect(dummyCtx.destination);
-          gain.gain.setValueAtTime(0.0001, dummyCtx.currentTime);
-          osc.start(0);
-          osc.stop(0.01);
-        }
-      } catch (e) {
-        console.warn("Failed to warm up AudioContext:", e);
-      }
-
-      setFocusTimerEndTime(Date.now() + 3 * 60 * 1000);
-      setFocusTimerProgress(0);
-    }
-  };
-
   // Helper: Encuentra el Huno diario correspondiente a un frente o foco
   const findHunoForFrontOrFocus = (key: 'foco' | 'leones' | 'sets' | 'trains' | 'forjas' | 'yunque' | 'love' | 'projects'): Task | undefined => {
     if (key === 'leones') {
@@ -1817,399 +1716,6 @@ Ejemplo de respuesta en "text":
       });
     }
     return undefined;
-  };
-
-  // Helper: Construye el inventario de candidatos para Modo Enfoque cruzando frentes de hoy con Hunos
-  const getFocusCandidates = () => {
-    const candidates: Array<{
-      id: string; // ID único para el prompt y selección
-      hunoId?: string; // ID del Huno real a completar si se pulsa
-      frontKey?: 'tren' | 'seta' | 'roble' | 'yunque' | 'leones' | 'brotes' | 'gimnasia' | 'lectura' | 'nubes';
-      text: string; // Frase concreta real de la tarea
-      typeName: string; // Categoría ("Foco Ineludible", "Leones", "Setas", etc.)
-      emoji: string;
-      isPriorityDaily: boolean; // Si viene del foco / frentes de hoy
-      completed: boolean;
-    }> = [];
-
-    const fronts = dailyFronts?.fronts || {};
-
-    // 1. Foco Ineludible de Hoy
-    if (dailyFocus?.text?.trim()) {
-      candidates.push({
-        id: 'front-daily-focus',
-        hunoId: undefined,
-        text: dailyFocus.text.trim(),
-        typeName: 'Foco Ineludible',
-        emoji: '⚡',
-        isPriorityDaily: true,
-        completed: !!dailyFocus.completed
-      });
-    }
-
-    // 2. Leones
-    const leonesHuno = findHunoForFrontOrFocus('leones');
-    const leonesFront = fronts.leones;
-    const leonesText = leonesFront?.text?.trim() || leonesHuno?.text || 'T1 Leones 20\'';
-    const leonesDone = !!leonesFront?.completed;
-    candidates.push({
-      id: leonesHuno ? leonesHuno.id : 'front-leones',
-      hunoId: leonesHuno?.id,
-      frontKey: 'leones',
-      text: leonesText,
-      typeName: 'Leones (T1)',
-      emoji: '🦁',
-      isPriorityDaily: !!leonesFront?.text?.trim(),
-      completed: leonesDone
-    });
-
-    // 3. Setas
-    const setsHuno = findHunoForFrontOrFocus('sets');
-    const setaFront = fronts.seta;
-    const setaText = setaFront?.text?.trim() || setsHuno?.text || 'Setas 30\'';
-    const setaDone = !!setaFront?.completed;
-    candidates.push({
-      id: setsHuno ? setsHuno.id : 'front-seta',
-      hunoId: setsHuno?.id,
-      frontKey: 'seta',
-      text: setaText,
-      typeName: 'Setas (Semanal)',
-      emoji: '🍄',
-      isPriorityDaily: !!setaFront?.text?.trim(),
-      completed: setaDone
-    });
-
-    // 4. Trenes
-    const trainsHuno = findHunoForFrontOrFocus('trains');
-    const trenFront = fronts.tren;
-    const trenText = trenFront?.text?.trim() || trainsHuno?.text || 'Trenes 110\'';
-    const trenDone = !!trenFront?.completed;
-    candidates.push({
-      id: trainsHuno ? trainsHuno.id : 'front-tren',
-      hunoId: trainsHuno?.id,
-      frontKey: 'tren',
-      text: trenText,
-      typeName: 'Trenes (Mensual)',
-      emoji: '🚂',
-      isPriorityDaily: !!trenFront?.text?.trim(),
-      completed: trenDone
-    });
-
-    // 5. Roble
-    const robleHuno = findHunoForFrontOrFocus('forjas');
-    const robleFront = fronts.roble;
-    const robleText = robleFront?.text?.trim() || robleHuno?.text || 'T2 Roble 40\'';
-    const robleDone = !!robleFront?.completed;
-    candidates.push({
-      id: robleHuno ? robleHuno.id : 'front-roble',
-      hunoId: robleHuno?.id,
-      frontKey: 'roble',
-      text: robleText,
-      typeName: 'Roble (T2)',
-      emoji: '🔥',
-      isPriorityDaily: !!robleFront?.text?.trim(),
-      completed: robleDone
-    });
-
-    // 6. Yunque
-    const yunqueHuno = findHunoForFrontOrFocus('yunque');
-    const yunqueFront = fronts.yunque;
-    const yunqueText = yunqueFront?.text?.trim() || yunqueHuno?.text || 'T3 Yunque 20\'';
-    const yunqueDone = !!yunqueFront?.completed;
-    candidates.push({
-      id: yunqueHuno ? yunqueHuno.id : 'front-yunque',
-      hunoId: yunqueHuno?.id,
-      frontKey: 'yunque',
-      text: yunqueText,
-      typeName: 'Yunque (T3)',
-      emoji: '🚢',
-      isPriorityDaily: !!yunqueFront?.text?.trim(),
-      completed: yunqueDone
-    });
-
-    // 7. Brotes (Vínculos -> huno-2 ❤️, separado de Nubes/Proyectos)
-    const brotesHuno = findHunoForFrontOrFocus('love');
-    const brotesFront = fronts.brotes;
-    const urgentFriend = [...(data.friends || [])]
-      .filter(f => getEffectiveOrbit(f) !== 'hogar')
-      .sort((a, b) => evaluateFriendHealth(b).urgencyScore - evaluateFriendHealth(a).urgencyScore)[0];
-    const fallbackBrotesText = urgentFriend
-      ? `Hablar con ${urgentFriend.name} (${evaluateFriendHealth(urgentFriend).days === 999 ? 'sin registro' : `${evaluateFriendHealth(urgentFriend).days}d`})`
-      : (brotesHuno?.text || "Brotes 20'");
-    const brotesText = brotesFront?.text?.trim() || fallbackBrotesText;
-    const brotesDone = !!brotesFront?.completed;
-    candidates.push({
-      id: brotesHuno ? brotesHuno.id : 'front-brotes',
-      hunoId: brotesHuno?.id,
-      frontKey: 'brotes',
-      text: brotesText,
-      typeName: 'Brotes (Vínculos)',
-      emoji: '❤️',
-      isPriorityDaily: !!brotesFront?.text?.trim(),
-      completed: brotesDone
-    });
-
-    // 8. Gimnasia
-    const gimnasiaHuno = (data.hunos || []).find(h => {
-      const sc = h.shortcut || getCanonicalHunoShortcut(h);
-      return sc === 'exercise' || h.id === 'huno-1' || h.text.toLowerCase().includes('gim');
-    });
-    const gimnasiaFront = fronts.gimnasia;
-    const gimnasiaText = gimnasiaFront?.text?.trim() || gimnasiaHuno?.text || "Gim 🏋️ 60'";
-    const gimnasiaDone = !!gimnasiaFront?.completed;
-    candidates.push({
-      id: gimnasiaHuno ? gimnasiaHuno.id : 'front-gimnasia',
-      hunoId: gimnasiaHuno?.id,
-      frontKey: 'gimnasia',
-      text: gimnasiaText,
-      typeName: 'Gimnasia / Fuerza',
-      emoji: '🏋️',
-      isPriorityDaily: !!gimnasiaFront?.text?.trim(),
-      completed: gimnasiaDone
-    });
-
-    // 9. Lectura
-    const lecturaHuno = (data.hunos || []).find(h => {
-      const sc = h.shortcut || getCanonicalHunoShortcut(h);
-      return sc === 'read' || h.id === 'huno-3' || h.text.toLowerCase().includes('leer');
-    });
-    const lecturaFront = fronts.lectura;
-    const lecturaText = lecturaFront?.text?.trim() || lecturaHuno?.text || "Leer 📖 30'";
-    const lecturaDone = !!lecturaFront?.completed;
-    candidates.push({
-      id: lecturaHuno ? lecturaHuno.id : 'front-lectura',
-      hunoId: lecturaHuno?.id,
-      frontKey: 'lectura',
-      text: lecturaText,
-      typeName: 'Lectura',
-      emoji: '📖',
-      isPriorityDaily: !!lecturaFront?.text?.trim(),
-      completed: lecturaDone
-    });
-
-    // 10. Nubes
-    const nubesHuno = (data.hunos || []).find(h => {
-      const sc = h.shortcut || getCanonicalHunoShortcut(h);
-      return sc === 'projects' || h.id === 'huno-13' || h.text.toLowerCase().includes('nube');
-    });
-    const nubesFront = fronts.nubes;
-    const nubesText = nubesFront?.text?.trim() || nubesHuno?.text || "Nubes 🌦️ 44'";
-    const nubesDone = !!nubesFront?.completed;
-    candidates.push({
-      id: nubesHuno ? nubesHuno.id : 'front-nubes',
-      hunoId: nubesHuno?.id,
-      frontKey: 'nubes',
-      text: nubesText,
-      typeName: 'Nubes (Proyectos)',
-      emoji: '☁️',
-      isPriorityDaily: !!nubesFront?.text?.trim(),
-      completed: nubesDone
-    });
-
-    // 11. Resto de Hunos diarios que no están cubiertos por los frentes anteriores
-    const coveredHunoIds = new Set([
-      leonesHuno?.id,
-      setsHuno?.id,
-      trainsHuno?.id,
-      robleHuno?.id,
-      yunqueHuno?.id,
-      brotesHuno?.id,
-      gimnasiaHuno?.id,
-      lecturaHuno?.id,
-      nubesHuno?.id
-    ].filter(Boolean));
-
-    (data.hunos || []).forEach(h => {
-      if (coveredHunoIds.has(h.id)) return;
-      candidates.push({
-        id: h.id,
-        hunoId: h.id,
-        text: h.text,
-        typeName: 'Hábito Diario',
-        emoji: getEmoji(h.text),
-        isPriorityDaily: false,
-        completed: h.completed
-      });
-    });
-
-    return candidates;
-  };
-
-  const fetchFocusRecommendation = async (isReload = false) => {
-    const startTime = Date.now();
-    setFocusLoading(true);
-    setFocusRecommendation(null);
-
-    let currentRejected = rejectedFocusTaskIds;
-    if (isReload && focusRecommendedTaskId && focusRecommendedTaskId !== 'none') {
-      currentRejected = [...rejectedFocusTaskIds, focusRecommendedTaskId];
-      setRejectedFocusTaskIds(currentRejected);
-    } else {
-      currentRejected = [];
-      setRejectedFocusTaskIds([]);
-    }
-
-    setFocusRecommendedTaskId(null);
-    setShowFocusModal(true);
-
-    const candidates = getFocusCandidates();
-    let pendingCandidates = candidates.filter(c => !c.completed && !currentRejected.includes(c.id));
-
-    if (pendingCandidates.length === 0 && currentRejected.length > 0) {
-      currentRejected = [];
-      setRejectedFocusTaskIds([]);
-      pendingCandidates = candidates.filter(c => !c.completed);
-    }
-
-    if (pendingCandidates.length === 0) {
-      setFocusRecommendation("Vuestras tareas y hábitos del día están completamente completados, mi señor. Disfrutad de un merecido descanso.");
-      setFocusRecommendedTaskId("none");
-      setFocusLoading(false);
-      return;
-    }
-
-    // Dividir en prioritarios de hoy (con tarea real de tareas.md) y hábitos diarios generales
-    const priorityDailyPending = pendingCandidates.filter(c => c.isPriorityDaily);
-    const regularPending = pendingCandidates.filter(c => !c.isPriorityDaily);
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, 10000);
-
-    try {
-      const apiKey = process.env.GEMINI_API_KEY || ((import.meta as any).env && ((import.meta as any).env.VITE_GEMINI_API_KEY || (import.meta as any).env.GEMINI_API_KEY));
-      if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is not defined.");
-      }
-
-      const energyLevel = data.energy;
-      const promptText = `
-Eres Sebastian, el mayordomo leal y riguroso de El Reino. Tu señor Julián te ha pedido una recomendación rápida ("Modo Enfoque") para decidir en qué tarea concreta centrarse ahora mismo.
-
-${energyLevel !== undefined && energyLevel !== null ? `Nivel de energía registrado para hoy: ${energyLevel}/10. (Adapta la sugerencia a su energía actual: si es baja, sugiere tareas más mecánicas o ligeras; si es alta, empuja el foco principal o tareas de mayor esfuerzo).
-` : ''}
-${dailyFocus?.text ? `🎯 FOCO INELUDIBLE ACORDADO PARA HOY: «${dailyFocus.text}»
-` : ''}
-${data.sebastianInstructions ? `Directrices y preferencias de tu señor:
-${data.sebastianInstructions}
-
-` : ''}LISTA DE TAREAS Y HÁBITOS PENDIENTES DE HOY:
-${priorityDailyPending.length > 0 ? `### Frentes y Tareas Reales de Hoy (PRIORIDAD MÁXIMA - Extraídas de tareas.md):
-${priorityDailyPending.map(t => `- [${t.id}] [${t.typeName}] ${t.text}`).join('\n')}
-` : ''}
-${regularPending.length > 0 ? `### Hábitos Diarios (Hunos Satélites):
-${regularPending.map(t => `- [${t.id}] ${t.text}`).join('\n')}
-` : ''}
-
-REGLAS DE SELECCIÓN:
-1. Da PREFERENCIA ABSOLUTA a las Tareas Reales de Hoy fijadas en tareas.md frente a los hábitos satélites generales, salvo que todas las tareas reales estén completadas o el nivel de energía exija otra cosa.
-2. Si sugieres una tarea real, menciona de forma específica su acción concreta (ej. "Subir voluminoso Wallapop", "Estatutos CBT PDF", "Plugins", etc.) y por qué avanzar en ella ahora.
-3. Responde con un objeto JSON:
-   - "text": Una única frase muy breve, directa y motivadora (máximo 15-20 palabras) explicando qué tarea concreta sugieres y por qué. NO firmes con tu nombre al final, no añadas "Sebastian, su mayordomo". Sólo la frase.
-   - "taskId": El ID exacto de la tarea seleccionada de la lista anterior (ej. "front-daily-focus", "${pendingCandidates[0]?.id}").
-`;
-
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              thinkingConfig: {
-                thinkingBudget: 0
-              },
-              responseSchema: {
-                type: 'OBJECT',
-                properties: {
-                  text: {
-                    type: 'STRING',
-                    description: "A single very brief sentence explaining what concrete task to do and why. Maximum 20 words. No signature."
-                  },
-                  taskId: {
-                    type: 'STRING',
-                    description: "The exact ID of the single priority task selected from the context."
-                  }
-                },
-                required: ['text', 'taskId']
-              }
-            }
-          })
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const json = await response.json();
-      const contentText = json.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!contentText) {
-        throw new Error("Invalid response format from Gemini API");
-      }
-
-      const parsedData = JSON.parse(contentText);
-      if (parsedData.text && parsedData.taskId) {
-        setFocusRecommendation(parsedData.text);
-        setFocusRecommendedTaskId(parsedData.taskId);
-      } else {
-        throw new Error("Missing required fields");
-      }
-    } catch (e) {
-      console.error("Error in focus recommendation:", e);
-      applyFocusFallback(pendingCandidates);
-    } finally {
-      clearTimeout(timeoutId);
-      setFocusLoading(false);
-    }
-  };
-
-  const applyFocusFallback = (pendingCandidates: any[]) => {
-    // Prioridad a las tareas reales de hoy
-    const priorityDaily = pendingCandidates.filter(c => c.isPriorityDaily);
-    const selected = priorityDaily.length > 0 ? priorityDaily[0] : pendingCandidates[0];
-
-    if (selected) {
-      setFocusRecommendation(`Os sugiero avanzar con "${selected.text}" para mantener el rumbo de hoy.`);
-      setFocusRecommendedTaskId(selected.id);
-    } else {
-      setFocusRecommendation("Vuestros backlogs están completamente vacíos, disfrutad de un merecido descanso.");
-      setFocusRecommendedTaskId("none");
-    }
-  };
-
-  const getFocusRecommendedTask = (): { text: string; completed: boolean; typeName: string; emoji: string } | null => {
-    if (!focusRecommendedTaskId || focusRecommendedTaskId === 'none') return null;
-
-    const candidates = getFocusCandidates();
-    const candidate = candidates.find(c => c.id === focusRecommendedTaskId);
-    if (candidate) {
-      return {
-        text: candidate.text,
-        completed: candidate.completed,
-        typeName: candidate.typeName,
-        emoji: candidate.emoji
-      };
-    }
-
-    // Fallback si por alguna razón no coincidió exactamente
-    const huno = data.hunos.find(t => t.id === focusRecommendedTaskId);
-    if (huno) {
-      return {
-        text: huno.text,
-        completed: huno.completed,
-        typeName: "Hábito Diario",
-        emoji: getEmoji(huno.text)
-      };
-    }
-
-    return null;
   };
 
   const handleRegisterEnergy = async (val: number) => {
@@ -2424,223 +1930,11 @@ REGLAS DE SELECCIÓN:
     setFormDiaryContent('');
     setFormBitacoraContent('');
     setBitacoraDateTarget(new Date().getHours() < 15 ? 'yesterday' : 'today');
-    setFocusCameFromTelon(false);
     setSelectedEnergy(null);
     
     setShowHistory(false);
     setHistoryInitialDate(undefined);
     setModoTelonActive(true);
-  };
-
-  const isPriorityTaskCompleted = (taskId: string | null): boolean => {
-    if (!taskId || taskId === 'none') return false;
-
-    // Si es candidato del Modo Enfoque
-    const candidates = getFocusCandidates();
-    const candidate = candidates.find(c => c.id === taskId);
-    if (candidate) {
-      if (candidate.frontKey) {
-        return candidate.completed;
-      }
-      if (candidate.hunoId) {
-        const huno = data.hunos.find(t => t.id === candidate.hunoId);
-        return huno ? huno.completed : candidate.completed;
-      }
-      return candidate.completed;
-    }
-    
-    const huno = data.hunos.find(t => t.id === taskId);
-    if (huno) return huno.completed;
-
-    const ft = (data.forjaTasks || []).find(t => t.id === taskId);
-    if (ft) return ft.completed;
-
-    const lt = (data.leones || []).find(t => t.id === taskId);
-    if (lt) return lt.current >= lt.target;
-
-    // For weekly tasks (Setas), link completion status to the corresponding daily Huno containing "seta"
-    if ((data.sets || []).some(t => t.id === taskId)) {
-      const setaHuno = data.hunos.find(h => h.text.toLowerCase().includes('seta'));
-      return setaHuno ? setaHuno.completed : false;
-    }
-
-    // For monthly/annual tasks (Trenes), link completion status to the corresponding daily Huno containing "tren"
-    if ((data.trains || []).some(t => t.id === taskId) || (data.annualTrains || []).some(t => t.id === taskId)) {
-      const trenHuno = data.hunos.find(h => h.text.toLowerCase().includes('tren'));
-      return trenHuno ? trenHuno.completed : false;
-    }
-
-    // For Nubes (proyectos), link completion status to the corresponding daily Huno containing "nube" or "proyecto"
-    if ((data.projects || []).some(t => t.id === taskId)) {
-      const nubeHuno = data.hunos.find(h => h.text.toLowerCase().includes('nube') || h.text.toLowerCase().includes('proyecto'));
-      return nubeHuno ? nubeHuno.completed : false;
-    }
-
-    // For Leones (resources), link completion status to the corresponding daily Huno containing "león" or "leon" or "leones"
-    if ((data.leones || []).some(t => t.id === taskId)) {
-      const leonesHuno = data.hunos.find(h => h.text.toLowerCase().includes('león') || h.text.toLowerCase().includes('leon') || h.text.toLowerCase().includes('leones'));
-      return leonesHuno ? leonesHuno.completed : false;
-    }
-
-    return false;
-  };
-
-  const getPriorityTaskText = (taskId: string | null): string => {
-    if (!taskId || taskId === 'none') return "";
-
-    const candidates = getFocusCandidates();
-    const candidate = candidates.find(c => c.id === taskId);
-    if (candidate) return candidate.text;
-
-    const huno = data.hunos.find(t => t.id === taskId);
-    if (huno) return huno.text;
-
-    const ft = (data.forjaTasks || []).find(t => t.id === taskId);
-    if (ft) return ft.text;
-
-    const lt = (data.leones || []).find(t => t.id === taskId);
-    if (lt) return lt.name;
-
-    const st = (data.sets || []).find(t => t.id === taskId);
-    if (st) return st.text;
-
-    const tr = (data.trains || []).find(t => t.id === taskId);
-    if (tr) return tr.text;
-
-    const atr = (data.annualTrains || []).find(t => t.id === taskId);
-    if (atr) return atr.text;
-
-    const projectTask = (data.projects || []).find(t => t.id === taskId);
-    if (projectTask) return projectTask.text;
-
-    return "Tarea desconocida";
-  };
-
-  const getPriorityTaskType = (taskId: string | null): string => {
-    if (!taskId || taskId === 'none') return "";
-
-    const candidates = getFocusCandidates();
-    const candidate = candidates.find(c => c.id === taskId);
-    if (candidate) return candidate.typeName;
-
-    if (data.hunos.some(t => t.id === taskId)) return "Hunos";
-    if ((data.forjaTasks || []).some(t => t.id === taskId)) return "Roble";
-    if ((data.leones || []).some(t => t.id === taskId)) return "Leones";
-    if ((data.sets || []).some(t => t.id === taskId)) return "Setas (Semanales)";
-    if ((data.trains || []).some(t => t.id === taskId)) return "Trenes (Mensuales)";
-    if ((data.annualTrains || []).some(t => t.id === taskId)) return "Trenes Anuales";
-    if ((data.projects || []).some(t => t.id === taskId)) return "Nubes (Proyectos)";
-
-    return "Desconocido";
-  };
-
-  const handlePriorityTaskToggle = (taskId: string | null) => {
-    if (!taskId || taskId === 'none') return;
-
-    const isCompleted = isPriorityTaskCompleted(taskId);
-    const nextCompleted = !isCompleted;
-
-    // 1. Caso especial: Foco Ineludible
-    if (taskId === 'front-daily-focus') {
-      if (user) {
-        try {
-          const focusRef = doc(db, 'users', user.uid, 'habits', 'daily_focus');
-          setDoc(focusRef, {
-            date: dailyFocus?.date || new Date().toISOString().split('T')[0],
-            text: dailyFocus?.text || '',
-            completed: nextCompleted,
-            updatedAt: Date.now()
-          }, { merge: true }).catch(err => console.warn('Error saving daily_focus:', err));
-        } catch (e) {
-          console.warn('Error saving daily_focus:', e);
-        }
-      }
-      return;
-    }
-
-    // 2. Si es un candidato del inventario de Enfoque con hunoId o frontKey asociado
-    const candidates = getFocusCandidates();
-    const candidate = candidates.find(c => c.id === taskId);
-    if (candidate) {
-      // Si tiene frente en Firestore, actualizar el estado del frente
-      if (candidate.frontKey && user) {
-        try {
-          const frontsRef = doc(db, 'users', user.uid, 'habits', 'daily_fronts');
-          const prevFronts = dailyFronts?.fronts || {};
-          const currentItem = prevFronts[candidate.frontKey] || { text: candidate.text, completed: false };
-          setDoc(frontsRef, {
-            date: dailyFronts?.date || new Date().toISOString().split('T')[0],
-            updatedAt: Date.now(),
-            fronts: {
-              ...prevFronts,
-              [candidate.frontKey]: {
-                ...currentItem,
-                completed: nextCompleted
-              }
-            }
-          }, { merge: true }).catch(err => console.warn('Error updating front status:', err));
-        } catch (e) {
-          console.warn('Error updating front status:', e);
-        }
-      }
-
-      // VINCULACIÓN EXCLUSIVA CON HÁBITO DIARIO (HUNO)
-      if (candidate.hunoId) {
-        const targetHuno = data.hunos.find(t => t.id === candidate.hunoId);
-        if (targetHuno && targetHuno.text.includes('Gim')) return;
-        const nextHunos = data.hunos.map(t => t.id === candidate.hunoId ? { ...t, completed: nextCompleted } : t);
-        handleHunosUpdate(nextHunos);
-        return;
-      }
-    }
-
-    if (data.hunos.some(t => t.id === taskId)) {
-      const hunoTask = data.hunos.find(t => t.id === taskId);
-      if (hunoTask && (hunoTask.text.includes('Gim'))) return;
-      const nextHunos = data.hunos.map(t => t.id === taskId ? { ...t, completed: nextCompleted } : t);
-      handleHunosUpdate(nextHunos);
-      return;
-    }
-
-    // For weekly tasks (Setas), toggle the daily Huno instead of the specific weekly task
-    if ((data.sets || []).some(t => t.id === taskId)) {
-      const setaHuno = data.hunos.find(h => h.text.toLowerCase().includes('seta'));
-      if (setaHuno) {
-        const nextHunos = data.hunos.map(t => t.id === setaHuno.id ? { ...t, completed: nextCompleted } : t);
-        handleHunosUpdate(nextHunos);
-      }
-      return;
-    }
-
-    // For monthly/annual tasks (Trenes), toggle the daily Huno instead of the specific monthly/annual task
-    if ((data.trains || []).some(t => t.id === taskId) || (data.annualTrains || []).some(t => t.id === taskId)) {
-      const trenHuno = data.hunos.find(h => h.text.toLowerCase().includes('tren'));
-      if (trenHuno) {
-        const nextHunos = data.hunos.map(t => t.id === trenHuno.id ? { ...t, completed: nextCompleted } : t);
-        handleHunosUpdate(nextHunos);
-      }
-      return;
-    }
-
-    // For Nubes (proyectos), toggle the daily Huno instead of the specific Nube task
-    if ((data.projects || []).some(t => t.id === taskId)) {
-      const nubeHuno = data.hunos.find(h => h.text.toLowerCase().includes('nube') || h.text.toLowerCase().includes('proyecto'));
-      if (nubeHuno) {
-        const nextHunos = data.hunos.map(t => t.id === nubeHuno.id ? { ...t, completed: nextCompleted } : t);
-        handleHunosUpdate(nextHunos);
-      }
-      return;
-    }
-
-    // For Leones (resources), toggle the daily Huno instead of the specific resource task
-    if ((data.leones || []).some(t => t.id === taskId)) {
-      const leonesHuno = data.hunos.find(h => h.text.toLowerCase().includes('león') || h.text.toLowerCase().includes('leon') || h.text.toLowerCase().includes('leones'));
-      if (leonesHuno) {
-        const nextHunos = data.hunos.map(t => t.id === leonesHuno.id ? { ...t, completed: nextCompleted } : t);
-        handleHunosUpdate(nextHunos);
-      }
-      return;
-    }
   };
 
   const handleTelonBack = () => {
@@ -3923,41 +3217,10 @@ REGLAS DE SELECCIÓN:
           console.error('Desencadenado Firestore sync error:', error);
         });
 
-        let unsubscribeDailyFocus: (() => void) | undefined;
-        let unsubscribeDailyFronts: (() => void) | undefined;
-
-        try {
-          const focusRef = doc(db, 'users', user.uid, 'habits', 'daily_focus');
-          unsubscribeDailyFocus = onSnapshot(focusRef, (snap) => {
-            if (snap.exists()) {
-              setDailyFocus(snap.data() as any);
-            } else {
-              setDailyFocus(null);
-            }
-          }, (err) => console.warn('daily_focus onSnapshot error:', err));
-        } catch (e) {
-          console.warn('Error listening to daily_focus:', e);
-        }
-
-        try {
-          const frontsRef = doc(db, 'users', user.uid, 'habits', 'daily_fronts');
-          unsubscribeDailyFronts = onSnapshot(frontsRef, (snap) => {
-            if (snap.exists()) {
-              setDailyFronts(snap.data() as any);
-            } else {
-              setDailyFronts(null);
-            }
-          }, (err) => console.warn('daily_fronts onSnapshot error:', err));
-        } catch (e) {
-          console.warn('Error listening to daily_fronts:', e);
-        }
-
         return () => {
           if (unsubscribe) unsubscribe();
           if (unsubscribeBosque) unsubscribeBosque();
           if (unsubscribeDesencadenado) unsubscribeDesencadenado();
-          if (unsubscribeDailyFocus) unsubscribeDailyFocus();
-          if (unsubscribeDailyFronts) unsubscribeDailyFronts();
           document.removeEventListener('visibilitychange', handleSyncFromServer);
           window.removeEventListener('focus', handleSyncFromServer);
         };
@@ -5200,206 +4463,12 @@ REGLAS DE SELECCIÓN:
               />
             )}
 
-            {showFocusModal && (
-              <div className="fixed inset-0 max-w-md mx-auto z-[200] bg-stone-950 flex flex-col p-6 animate-in fade-in duration-300 lg:my-8 lg:rounded-3xl lg:border lg:border-stone-800 lg:shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-                {/* Header */}
-                <div className="flex justify-between items-center pb-2 mb-2">
-                  <div className="flex items-center gap-3">
-                    {focusCameFromTelon && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModoTelonActive(true);
-                          setTelonStep('diary');
-                          setShowFocusModal(false);
-                        }}
-                        className="p-2 hover:bg-stone-900 rounded-xl transition-colors active:scale-95 shrink-0"
-                        title="Atrás"
-                      >
-                        <ArrowLeft className="w-4 h-4 text-stone-400 hover:text-stone-200" />
-                      </button>
-                    )}
-                    <div className="w-10 h-10 rounded-full bg-amber-500/10 flex items-center justify-center">
-                      <Sparkles className="w-5 h-5 text-amber-500 animate-pulse" />
-                    </div>
-                    <div className="text-left">
-                      <p className="text-sm font-black text-amber-500 uppercase tracking-widest leading-none">Sebastian</p>
-                      <p className="text-[10px] text-stone-500 uppercase tracking-wider font-bold mt-1">Mayordomo del Reino</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!focusLoading && (
-                      <button 
-                        onClick={() => fetchFocusRecommendation(true)} 
-                        className="p-2 hover:bg-stone-900 rounded-xl transition-colors active:scale-95"
-                        title="Proponer otra tarea"
-                      >
-                        <RotateCw className="w-5 h-5 text-stone-400 hover:text-stone-200" />
-                      </button>
-                    )}
-                    <button 
-                      onClick={() => {
-                        setShowFocusModal(false);
-                        setFocusCameFromTelon(false);
-                      }} 
-                      className="p-2 hover:bg-stone-900 rounded-xl transition-colors active:scale-95"
-                      title="Salir"
-                    >
-                      <X className="w-5 h-5 text-stone-400 hover:text-stone-200" />
-                    </button>
-                  </div>
-                </div>
-
-                {focusLoading ? (
-                  <div className="flex-1 flex flex-col items-center justify-center space-y-4">
-                    <div className="relative">
-                      <div className="absolute inset-0 bg-amber-500/20 rounded-full blur-2xl animate-pulse" />
-                      <div className="w-16 h-16 border-4 border-transparent border-t-amber-500 rounded-full animate-spin relative z-10" />
-                    </div>
-                    <p className="text-xs text-amber-500 font-black uppercase tracking-widest animate-pulse mt-4">
-                      Sebastian está preparando vuestro siguiente deber...
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex-1 flex flex-col py-2">
-                    {/* Sebastian's comment (motivational quote) */}
-                    <div className="w-full max-w-sm mx-auto mb-0 shrink-0">
-                      <div className="relative bg-stone-900/40 rounded-2xl p-4 shadow-inner w-full text-left">
-                        <p className="text-stone-200 text-base leading-relaxed whitespace-pre-wrap italic font-medium">
-                          {focusRecommendation || "Vuestras tareas requieren vuestra atención, mi señor."}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Centered Task & Toggle Button */}
-                    {(() => {
-                      const recTask = getFocusRecommendedTask();
-                      if (!recTask) return (
-                        <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-                          <p className="text-stone-500 italic">No hay tareas pendientes en vuestro reino, mi señor.</p>
-                        </div>
-                      );
-
-                      const getFocusTaskEmoji = (task: any) => {
-                        if (task.emoji && task.emoji !== '❓') return task.emoji;
-
-                        if (task.typeName === "Diaria" || task.typeName === "Hábito Diario") {
-                          return getEmoji(task.text);
-                        }
-                        let shortcut = "";
-                        if (task.typeName.includes("Roble")) shortcut = "forjas";
-                        else if (task.typeName.includes("Leones")) shortcut = "leones";
-                        else if (task.typeName.includes("Setas")) shortcut = "sets";
-                        else if (task.typeName.includes("Trenes")) shortcut = "trains";
-                        else if (task.typeName.includes("Brotes")) shortcut = "love";
-                        else if (task.typeName.includes("Nubes")) shortcut = "projects";
-
-                        if (shortcut) {
-                          const parentHuno = data.hunos.find(h => h.shortcut === shortcut);
-                          if (parentHuno) {
-                            return getEmoji(parentHuno.text);
-                          }
-                        }
-                        
-                        const ownEmoji = getEmoji(task.text);
-                        if (ownEmoji !== '❓') return ownEmoji;
-
-                        if (task.typeName.includes("Roble")) return "🔥";
-                        if (task.typeName.includes("Leones")) return "🦁";
-                        if (task.typeName.includes("Setas")) return "🍄";
-                        if (task.typeName.includes("Trenes")) return "🚂";
-                        if (task.typeName.includes("Yunque")) return "🚢";
-                        if (task.typeName.includes("Brotes")) return "❤️";
-                        if (task.typeName.includes("Foco")) return "⚡";
-
-                        return "❓";
-                      };
-
-                      const taskEmoji = getFocusTaskEmoji(recTask);
-
-                      return (
-                        <div className="flex-1 flex flex-col items-center justify-center my-auto space-y-6 animate-in zoom-in-95 duration-300">
-                          {/* Task Category Tag */}
-                          <span className="px-4 py-1.5 bg-stone-900 text-[9px] font-black text-amber-500/80 uppercase tracking-[0.2em] rounded-full">
-                            {recTask.typeName}
-                          </span>
-
-                          {/* Huge Centered Emoji Container with Progress Ring */}
-                          <div className="relative w-56 h-56 flex items-center justify-center">
-                            {/* SVG Progress Ring */}
-                            <svg className="absolute inset-0 w-full h-full -rotate-90">
-                              <circle
-                                cx="112"
-                                cy="112"
-                                r="100"
-                                stroke="#292524" // stone-800
-                                strokeWidth="8"
-                                fill="transparent"
-                              />
-                              <circle
-                                cx="112"
-                                cy="112"
-                                r="100"
-                                stroke="#f59e0b" // amber-500
-                                strokeWidth="8"
-                                fill="transparent"
-                                strokeDasharray={2 * Math.PI * 100}
-                                strokeDashoffset={2 * Math.PI * 100 * (1 - focusTimerProgress)}
-                                strokeLinecap="round"
-                                className="transition-all duration-300 ease-linear"
-                              />
-                            </svg>
-
-                            <button
-                              onClick={() => {
-                                handlePriorityTaskToggle(focusRecommendedTaskId);
-                                // After 600ms, fetch the next task automatically!
-                                setTimeout(() => {
-                                  fetchFocusRecommendation();
-                                }, 600);
-                              }}
-                              className={`w-44 h-44 rounded-full flex items-center justify-center text-7xl select-none transition-all active:scale-95 duration-300 relative z-10 ${
-                                recTask.completed
-                                  ? 'bg-emerald-950/20 text-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.25)]'
-                                  : 'bg-stone-900/40 text-stone-300 hover:text-amber-500 shadow-[0_0_35px_rgba(0,0,0,0.35)]'
-                              }`}
-                            >
-                              {taskEmoji}
-                            </button>
-                          </div>
-
-                          {/* Task Description Text */}
-                          <h3 className="text-xl font-black text-stone-100 text-center max-w-sm px-6 leading-snug tracking-tight">
-                            {recTask.text}
-                          </h3>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Bottom Timer Icon */}
-                    <div className="flex justify-center pt-2 mt-auto shrink-0">
-                      <button
-                        onClick={toggleFocusTimer}
-                        className={`p-3 rounded-full transition-all active:scale-90 ${
-                          focusTimerEndTime !== null
-                            ? 'bg-amber-500/20 text-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)] animate-pulse'
-                            : 'bg-stone-900 text-stone-400 hover:text-stone-200'
-                        }`}
-                        title={focusTimerEndTime !== null ? "Cancelar Temporizador de 3 min" : "Iniciar Temporizador de 3 min"}
-                      >
-                        <Timer className="w-6 h-6" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         );
     }
   };
 
-  const hideFloatingButtons = modoTelonActive || showHistory || showFirewallModal || showProjectPromptModal || showProjectConfirm || showGympiezaModal || showCongratulations.show || showFocusModal;
+  const hideFloatingButtons = modoTelonActive || view === 'tasks' || showHistory || showFirewallModal || showProjectPromptModal || showProjectConfirm || showGympiezaModal || showCongratulations.show;
 
   const desktopCurrentFoodScore = getCurrentMonthlyFoodScore();
   const desktopGimHuno = data.hunos.find(h => h.shortcut === 'exercise' || h.text.includes('Gim'));
@@ -5412,17 +4481,6 @@ REGLAS DE SELECCIÓN:
           data={data}
           onUpdateData={setData}
           onNavigate={setView}
-          onTriggerFocus={() => {
-            setFocusCameFromTelon(false);
-            const todayStr = new Date().toDateString();
-            try {
-              localStorage.setItem('last_focus_telon_date', todayStr);
-            } catch (_) {}
-            if (data.lastFocusDate !== todayStr) {
-              setData(prev => ({ ...prev, lastFocusDate: todayStr }));
-            }
-            fetchFocusRecommendation();
-          }}
           onOpenGympiezaModal={() => setShowGympiezaModal(true)}
           onOpenHistory={() => setShowHistory(true)}
           onLogout={() => { if (isGuest) setIsGuest(false); else logout(); }}
@@ -5461,7 +4519,7 @@ REGLAS DE SELECCIÓN:
       )}
 
       {/* Backdrop en escritorio cuando se abre cualquier vista secundaria o modal de página */}
-      {!modoTelonActive && (view !== 'home' || showHistory || showFocusModal) && (
+      {!modoTelonActive && (view !== 'home' || showHistory) && (
         <div
           className="hidden lg:block fixed inset-0 z-40 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
           onClick={() => {
@@ -5470,10 +4528,6 @@ REGLAS DE SELECCIÓN:
               setShowHistory(false);
               setHistoryInitialDate(undefined);
             }
-            if (showFocusModal) {
-              setShowFocusModal(false);
-              setFocusCameFromTelon(false);
-            }
           }}
         />
       )}
@@ -5481,7 +4535,7 @@ REGLAS DE SELECCIÓN:
       <div className="max-w-md lg:max-w-none mx-auto bg-stone-950 min-h-screen lg:min-h-0 shadow-2xl overflow-hidden relative border-x lg:border-x-0 border-stone-900">
         {renderView()}
 
-        {/* Fixed Bottom Footer: Botón único dividido en 3 partes flotantes (Solo móvil: lg:hidden) */}
+        {/* Fixed Bottom Footer: Botón único dividido en 2 partes flotantes (Solo móvil: lg:hidden) */}
         {!hideFloatingButtons && (
           <div className="lg:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-stone-900/90 backdrop-blur-md border-t border-stone-800 border-x border-stone-900 px-4 py-3 z-[90] shadow-[0_-8px_30px_rgba(0,0,0,0.6)]">
             <div className="w-full flex items-stretch bg-stone-950/70 border border-stone-800/90 rounded-2xl p-1 shadow-inner divide-x divide-stone-800/80">
@@ -5500,28 +4554,7 @@ REGLAS DE SELECCIÓN:
                 <span>Inicio</span>
               </button>
 
-              {/* Botón 2: Enfoque */}
-              <button 
-                type="button"
-                onClick={() => {
-                  setFocusCameFromTelon(false);
-                  const todayStr = new Date().toDateString();
-                  try {
-                    localStorage.setItem('last_focus_telon_date', todayStr);
-                  } catch (_) {}
-                  if (data.lastFocusDate !== todayStr) {
-                    setData(prev => ({ ...prev, lastFocusDate: todayStr }));
-                  }
-                  fetchFocusRecommendation();
-                }}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-amber-400 hover:text-amber-300 hover:bg-stone-900/50 transition-all active:scale-95 font-bold text-xs uppercase tracking-tight italic cursor-pointer"
-                title="Modo Enfoque"
-              >
-                <Zap className="w-4 h-4 shrink-0 fill-amber-400/20" />
-                <span>Enfoque</span>
-              </button>
-
-              {/* Botón 3: Tareas */}
+              {/* Botón 2: Tareas */}
               <button 
                 type="button"
                 onClick={() => setView('tasks')}

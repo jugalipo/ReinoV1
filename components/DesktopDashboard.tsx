@@ -98,7 +98,6 @@ export interface DesktopDashboardProps {
   data: AppData;
   onUpdateData: React.Dispatch<React.SetStateAction<AppData>>;
   onNavigate: (view: ViewState) => void;
-  onTriggerFocus: () => void;
   onOpenGympiezaModal: () => void;
   onOpenHistory: () => void;
   onLogout: () => void;
@@ -133,7 +132,6 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   data,
   onUpdateData,
   onNavigate,
-  onTriggerFocus,
   onOpenGympiezaModal,
   onOpenHistory,
   onLogout,
@@ -672,20 +670,8 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             );
           })()}
 
-          {/* DERECHA: Modo Enfoque ⚡ fijo + Accesos rápidos + 📊 Estadísticas */}
+          {/* DERECHA: Accesos rápidos + 📊 Estadísticas */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onTriggerFocus}
-              className="h-10 px-3.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-400 hover:text-amber-300 flex items-center gap-1.5 font-black text-xs uppercase tracking-wider italic transition-all active:scale-95 shadow-sm cursor-pointer"
-              title="Modo Enfoque (Sebastian)"
-            >
-              <Zap className="w-4 h-4 fill-amber-400/30 shrink-0" />
-              <span>Enfoque</span>
-            </button>
-
-            <div className="h-7 w-px bg-stone-800 mx-0.5" />
-
             <div className="flex items-center gap-2">
               {/* Brotes (Love) */}
               <button
