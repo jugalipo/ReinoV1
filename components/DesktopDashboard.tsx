@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AppData, Task, ViewState, WeeklyTask } from '../types';
 import {
   BarChart3,
@@ -25,6 +25,7 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { getCanonicalHunoShortcut, getSeasonalConfig } from '../App';
 import { DailyHunos } from './DailyHunos';
+import { DesktopFrontsCarousel } from './DesktopFrontsCarousel';
 import { SetsView } from './SetsView';
 import { TrainView } from './TrainView';
 
@@ -163,6 +164,9 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 }) => {
   const [dailyFocus, setDailyFocus] = useState<{ date: string; text: string; completed: boolean } | null>(null);
   const [injectedFronts, setInjectedFronts] = useState<DailyFrontsState | null>(null);
+  const [frontsLoaded, setFrontsLoaded] = useState(false);
+  const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
+  const hasInteractedRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -197,14 +201,17 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
           } else {
             setInjectedFronts(null);
           }
+          setFrontsLoaded(true);
         },
         (err) => {
           console.warn('Firestore daily_fronts onSnapshot error:', err);
+          setFrontsLoaded(true);
         }
       );
       return () => unsub();
     } catch (e) {
       console.warn('Error listening to daily_fronts:', e);
+      setFrontsLoaded(true);
     }
   }, []);
 
@@ -254,24 +261,29 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     frontKey: 'tren' | 'seta' | 'roble' | 'yunque' | 'leones' | 'brotes' | 'gimnasia' | 'lectura' | 'nubes',
     newCompleted: boolean
   ) => {
+    hasInteractedRef.current = true;
+    const baseFronts = injectedFronts?.date === todayStr && injectedFronts?.fronts ? injectedFronts.fronts : {};
+    const currentItem = baseFronts[frontKey] || { text: '', completed: false };
+    const nextState: DailyFrontsState = {
+      date: todayStr,
+      fronts: {
+        ...baseFronts,
+        [frontKey]: {
+          ...currentItem,
+          completed: newCompleted
+        }
+      }
+    };
+
+    setInjectedFronts(nextState);
+
     try {
       const frontsRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_fronts');
-      const prevData = injectedFronts || { date: todayStr, fronts: {} };
-      const currentItem = prevData.fronts?.[frontKey] || { text: '', completed: false };
-
       await setDoc(
         frontsRef,
         {
-          ...prevData,
-          date: prevData.date || todayStr,
-          updatedAt: Date.now(),
-          fronts: {
-            ...prevData.fronts,
-            [frontKey]: {
-              ...currentItem,
-              completed: newCompleted
-            }
-          }
+          ...nextState,
+          updatedAt: Date.now()
         },
         { merge: true }
       );
@@ -515,10 +527,24 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     }
   ];
 
-  const sortedFronts = [...dailyFronts].sort((a, b) => {
-    if (a.completed === b.completed) return 0;
-    return a.completed ? 1 : -1;
-  });
+  // Fija el orden inicial (pendientes primero, cumplidas al final) sin saltar al pulsar durante la sesión
+  useEffect(() => {
+    if (!frontsLoaded || hasInteractedRef.current) return;
+    const sorted = [...dailyFronts]
+      .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
+      .map((item) => item.id);
+    setOrderedIds(sorted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frontsLoaded, injectedFronts?.date]);
+
+  const sortedFronts: FrontTaskItem[] = orderedIds
+    ? [
+        ...orderedIds
+          .map((id) => dailyFronts.find((f) => f.id === id))
+          .filter((f): f is FrontTaskItem => Boolean(f)),
+        ...dailyFronts.filter((f) => !orderedIds.includes(f.id))
+      ]
+    : [...dailyFronts].sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1));
 
   const weeklyLeones = summarizeToThreeWords(data.weeklyGoals?.leones?.text || '', 'Subir voluminoso Wallapop');
   const weeklyRoble = summarizeToThreeWords(data.weeklyGoals?.forjas?.text || '', 'Estatutos CBT PDF');
@@ -1032,81 +1058,8 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
         {/* BLOQUE DERECHO (2/3): ARRIBA FRENTES ACTIVOS APAISADOS, DEBAJO SETAS Y TRENES */}
         <div className="col-span-2 h-full min-h-0 flex flex-col gap-3">
-          {/* FRENTES ACTIVOS DE HOY (Ancho de las 2 columnas derechas, formato apaisado 3x2) */}
-          <section className="bg-stone-900/90 border border-stone-800 rounded-2xl px-4 py-3 shadow-sm shrink-0">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="text-[11px] font-black uppercase tracking-widest text-stone-300 flex items-center gap-1.5">
-                <span>⚔️ Frentes Activos de Hoy</span>
-              </h2>
-              <span className="text-[11px] font-bold text-stone-500">
-                {sortedFronts.filter((f) => !f.completed).length} pendientes
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              {sortedFronts.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => item.onToggle()}
-                  className={`relative flex items-center gap-3 px-3 py-2 rounded-xl border transition-all duration-200 cursor-pointer ${
-                    item.completed
-                      ? 'bg-emerald-950/30 border-emerald-500/60 shadow-[0_0_12px_rgba(16,185,129,0.15)]'
-                      : 'bg-stone-950/80 border-stone-800 hover:border-stone-700 shadow-sm'
-                  }`}
-                >
-                  <span className="text-2xl select-none filter drop-shadow shrink-0">{item.emoji}</span>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`text-[10px] font-black uppercase tracking-wider ${
-                          item.completed ? 'text-stone-500 line-through' : 'text-stone-400'
-                        }`}
-                      >
-                        {item.name}
-                      </span>
-                      {item.navigateView && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onNavigate(item.navigateView!);
-                          }}
-                          className="text-[10px] text-stone-400 hover:text-stone-200 flex items-center gap-0.5 font-medium transition-colors cursor-pointer"
-                          title={`Abrir ${item.name}`}
-                        >
-                          Abrir <ChevronRight className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                    <p
-                      className={`text-xs font-semibold mt-0.5 leading-snug line-clamp-2 ${
-                        item.completed ? 'line-through text-stone-500' : 'text-stone-100'
-                      }`}
-                      title={item.taskText}
-                    >
-                      {item.taskText}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      item.onToggle();
-                    }}
-                    className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                      item.completed
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'border-stone-700 hover:border-emerald-500 bg-stone-900'
-                    }`}
-                    title={item.completed ? 'Marcar pendiente' : 'Marcar completado'}
-                  >
-                    {item.completed && <Check className="w-3 h-3 text-white stroke-[3]" />}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
+          {/* FRENTES ACTIVOS DE HOY (Carrusel horizontal minimalista de 3 tareas simultáneas) */}
+          <DesktopFrontsCarousel items={sortedFronts} />
 
           {/* DEBAJO: LAS 2 COLUMNAS PARALELAS DE SETAS Y TRENES */}
           <div className="flex-1 min-h-0 grid grid-cols-2 gap-4">

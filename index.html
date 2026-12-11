@@ -150,6 +150,29 @@
       .tasks-carousel-track[data-loop="true"] > :last-child {
         order: calc(-1 * clamp(0, 2 - var(--current), 1));
       }
+      /* Desktop 3-up horizontal tasks carousel (Modern Web Guidance) */
+      .desktop-tasks-carousel-track {
+        display: flex;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+        touch-action: manipulation;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+      .desktop-tasks-carousel-track::-webkit-scrollbar {
+        display: none;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .desktop-tasks-carousel-track {
+          scroll-behavior: smooth;
+        }
+      }
+      .desktop-tasks-carousel-slide {
+        flex: 0 0 calc(100% / 3);
+        min-width: 0;
+        scroll-snap-align: start;
+      }
       /* Weekly tasks disclosure (<details>) */
       .weekly-details > summary {
         list-style: none;
