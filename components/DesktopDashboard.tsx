@@ -631,15 +631,24 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     }
   ];
 
-  // Fija el orden inicial (pendientes primero, cumplidas al final) sin saltar al pulsar durante la sesión
+  // Mantiene pendientes primero y completadas al final (con breve pausa de 450ms al marcar para ver el verde)
+  const completedSignature = dailyFronts.map((f) => `${f.id}:${f.completed ? 1 : 0}`).join('|');
   useEffect(() => {
-    if ((!frontsLoaded && !tasksLoaded) || hasInteractedRef.current) return;
-    const sorted = [...dailyFronts]
-      .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
-      .map((item) => item.id);
-    setOrderedIds(sorted);
+    if (!frontsLoaded && !tasksLoaded) return;
+    const computeOrder = () => {
+      const sorted = [...dailyFronts]
+        .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
+        .map((item) => item.id);
+      setOrderedIds(sorted);
+    };
+    if (!hasInteractedRef.current) {
+      computeOrder();
+      return;
+    }
+    const timer = setTimeout(computeOrder, 450);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontsLoaded, tasksLoaded, injectedFronts?.date, dailyTasksState?.date, dailyTasksState?.items?.length]);
+  }, [frontsLoaded, tasksLoaded, injectedFronts?.date, dailyTasksState?.date, completedSignature]);
 
   const sortedFronts: FrontTaskItem[] = orderedIds
     ? [
