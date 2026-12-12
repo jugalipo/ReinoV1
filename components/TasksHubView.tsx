@@ -32,6 +32,22 @@ interface DailyFrontsState {
   };
 }
 
+interface DailyTaskItem {
+  id: string;
+  block: number;
+  name: string;
+  emoji: string;
+  text: string;
+  completed: boolean;
+  hunoId?: string;
+  frontKey?: string;
+}
+
+interface DailyTasksState {
+  date: string;
+  items: DailyTaskItem[];
+}
+
 interface FrontTaskItem {
   id: string;
   category: 'foco' | 'trains' | 'sets' | 'roble' | 'yunque' | 'leones' | 'love' | 'workout' | 'read' | 'projects';
@@ -52,6 +68,8 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
   const [dailyFocus, setDailyFocus] = useState<{ date: string; text: string; completed: boolean } | null>(null);
   const [injectedFronts, setInjectedFronts] = useState<DailyFrontsState | null>(null);
   const [frontsLoaded, setFrontsLoaded] = useState(false);
+  const [dailyTasksState, setDailyTasksState] = useState<DailyTasksState | null>(null);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
 
   // Orden estable durante la sesión para que al marcar una tarea en verde no salte a otra tarjeta
   const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
@@ -107,6 +125,28 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     } catch (e) {
       console.warn('Error listening to daily_fronts:', e);
       setFrontsLoaded(true);
+    }
+  }, []);
+
+  // Escuchar Tareas Atómicas del Día (1 círculo = 1 acción desde tareas.md §0)
+  useEffect(() => {
+    try {
+      const tasksRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_tasks');
+      const unsub = onSnapshot(tasksRef, (snap) => {
+        if (snap.exists()) {
+          setDailyTasksState(snap.data() as DailyTasksState);
+        } else {
+          setDailyTasksState(null);
+        }
+        setTasksLoaded(true);
+      }, (err) => {
+        console.warn('Firestore daily_tasks onSnapshot error:', err);
+        setTasksLoaded(true);
+      });
+      return () => unsub();
+    } catch (e) {
+      console.warn('Error listening to daily_tasks:', e);
+      setTasksLoaded(true);
     }
   }, []);
 
@@ -270,6 +310,49 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     }
   };
 
+  // Alternar una tarea atómica en habits/daily_tasks y reflejar en el Huno asociado (>=1 hecha -> Huno ✅)
+  const toggleDailyTask = async (taskId: string) => {
+    if (!dailyTasksState || !Array.isArray(dailyTasksState.items)) return;
+    const target = dailyTasksState.items.find(it => it.id === taskId);
+    if (!target) return;
+
+    hasInteractedRef.current = true;
+    const nextCompleted = !target.completed;
+    const nextItems = dailyTasksState.items.map(it =>
+      it.id === taskId ? { ...it, completed: nextCompleted } : it
+    );
+    const nextState: DailyTasksState = {
+      ...dailyTasksState,
+      items: nextItems
+    };
+    setDailyTasksState(nextState);
+
+    if (target.hunoId) {
+      const anyForHuno = nextItems.some(it => it.hunoId === target.hunoId && it.completed);
+      syncHunoState(anyForHuno, h => h.id === target.hunoId);
+    }
+
+    if (target.block === 1 && dailyFocus && dailyFocus.date === todayStr) {
+      setDailyFocus(prev => (prev ? { ...prev, completed: nextCompleted } : prev));
+      try {
+        const focusRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_focus');
+        await setDoc(focusRef, { ...dailyFocus, completed: nextCompleted, updatedAt: Date.now() }, { merge: true });
+      } catch (e) {
+        console.error('Error syncing daily_focus from daily_tasks:', e);
+      }
+    }
+
+    try {
+      const tasksRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_tasks');
+      await setDoc(tasksRef, {
+        ...nextState,
+        updatedAt: Date.now()
+      }, { merge: true });
+    } catch (e) {
+      console.error(`Error actualizando daily_tasks (${taskId}):`, e);
+    }
+  };
+
   // Validar si los frentes inyectados pertenecen a la fecha de hoy
   const isFrontFromToday = injectedFronts?.date === todayStr;
 
@@ -393,9 +476,35 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
   const fallbackLectura = 'Lectura del Cuarteto 30\'';
   const fallbackNubes = 'Avanzar Nube activa 44\'';
 
-  // Lista de frentes
+  // Lista de frentes (prioriza daily_tasks atómicas de hoy: 1 círculo = 1 acción)
   const isFocusFromToday = dailyFocus?.date === todayStr;
-  const dailyFronts: FrontTaskItem[] = [
+  const hasAtomicTasksToday = dailyTasksState?.date === todayStr && Array.isArray(dailyTasksState.items) && dailyTasksState.items.length > 0;
+
+  const mapFrontKeyToCategory = (fk?: string, block?: number): FrontTaskItem['category'] => {
+    if (block === 1 || fk === 'foco') return 'foco';
+    if (fk === 'tren') return 'trains';
+    if (fk === 'seta') return 'sets';
+    if (fk === 'roble') return 'roble';
+    if (fk === 'leones') return 'leones';
+    if (fk === 'brotes') return 'love';
+    if (fk === 'gimnasia') return 'workout';
+    if (fk === 'lectura') return 'read';
+    if (fk === 'nubes') return 'projects';
+    return 'yunque';
+  };
+
+  const dailyFronts: FrontTaskItem[] = hasAtomicTasksToday
+    ? dailyTasksState!.items.map(item => ({
+        id: item.id,
+        category: mapFrontKeyToCategory(item.frontKey, item.block),
+        name: item.name || 'Tarea',
+        emoji: item.emoji || '⚡',
+        taskText: item.text,
+        completed: item.completed,
+        notes: item.block === 1 ? 'Ineludible de hoy' : undefined,
+        onToggle: () => toggleDailyTask(item.id)
+      }))
+    : [
     ...(dailyFocus && isFocusFromToday ? [{
       id: 'foco-diario',
       category: 'foco' as const,
@@ -496,13 +605,13 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
 
   // Fija el orden inicial (pendientes primero, cumplidas al final) una vez cargados los frentes
   useEffect(() => {
-    if (!frontsLoaded || hasInteractedRef.current) return;
+    if ((!frontsLoaded && !tasksLoaded) || hasInteractedRef.current) return;
     const sorted = [...dailyFronts]
       .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
       .map(item => item.id);
     setOrderedIds(sorted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontsLoaded, dailyFocus?.date, injectedFronts?.date]);
+  }, [frontsLoaded, tasksLoaded, dailyFocus?.date, injectedFronts?.date, dailyTasksState?.date, dailyTasksState?.items?.length]);
 
   const orderedFronts: FrontTaskItem[] = orderedIds
     ? [

@@ -165,6 +165,20 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   const [dailyFocus, setDailyFocus] = useState<{ date: string; text: string; completed: boolean } | null>(null);
   const [injectedFronts, setInjectedFronts] = useState<DailyFrontsState | null>(null);
   const [frontsLoaded, setFrontsLoaded] = useState(false);
+  const [dailyTasksState, setDailyTasksState] = useState<{
+    date: string;
+    items: Array<{
+      id: string;
+      block: number;
+      name: string;
+      emoji: string;
+      text: string;
+      completed: boolean;
+      hunoId?: string;
+      frontKey?: string;
+    }>;
+  } | null>(null);
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
   const hasInteractedRef = useRef(false);
 
@@ -215,23 +229,85 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     }
   }, []);
 
+  useEffect(() => {
+    try {
+      const tasksRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_tasks');
+      const unsub = onSnapshot(
+        tasksRef,
+        (snap) => {
+          if (snap.exists()) {
+            setDailyTasksState(snap.data() as any);
+          } else {
+            setDailyTasksState(null);
+          }
+          setTasksLoaded(true);
+        },
+        (err) => {
+          console.warn('Firestore daily_tasks onSnapshot error:', err);
+          setTasksLoaded(true);
+        }
+      );
+      return () => unsub();
+    } catch (e) {
+      console.warn('Error listening to daily_tasks:', e);
+      setTasksLoaded(true);
+    }
+  }, []);
+
   const todayStr = new Date().toISOString().split('T')[0];
 
   const toggleDailyFocus = async () => {
     if (!dailyFocus) return;
+    const nextCompleted = !dailyFocus.completed;
     try {
       const focusRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_focus');
       await setDoc(
         focusRef,
         {
           ...dailyFocus,
-          completed: !dailyFocus.completed,
+          completed: nextCompleted,
           updatedAt: Date.now()
         },
         { merge: true }
       );
+      if (dailyTasksState?.date === todayStr && Array.isArray(dailyTasksState.items)) {
+        const hasFocusItem = dailyTasksState.items.some((it) => it.block === 1);
+        if (hasFocusItem) {
+          const nextItems = dailyTasksState.items.map((it) =>
+            it.block === 1 ? { ...it, completed: nextCompleted } : it
+          );
+          const tasksRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_tasks');
+          await setDoc(tasksRef, { ...dailyTasksState, items: nextItems, updatedAt: Date.now() }, { merge: true });
+        }
+      }
     } catch (e) {
       console.error('Error toggling daily focus:', e);
+    }
+  };
+
+  const toggleDailyTask = async (taskId: string) => {
+    if (!dailyTasksState || !Array.isArray(dailyTasksState.items)) return;
+    const target = dailyTasksState.items.find((it) => it.id === taskId);
+    if (!target) return;
+
+    hasInteractedRef.current = true;
+    const nextCompleted = !target.completed;
+    const nextItems = dailyTasksState.items.map((it) =>
+      it.id === taskId ? { ...it, completed: nextCompleted } : it
+    );
+    const nextState = { ...dailyTasksState, items: nextItems };
+    setDailyTasksState(nextState);
+
+    if (target.hunoId) {
+      const anyForHuno = nextItems.some((it) => it.hunoId === target.hunoId && it.completed);
+      syncHunoState(anyForHuno, (h) => h.id === target.hunoId);
+    }
+
+    try {
+      const tasksRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_tasks');
+      await setDoc(tasksRef, { ...nextState, updatedAt: Date.now() }, { merge: true });
+    } catch (e) {
+      console.error(`Error actualizando daily_tasks (${taskId}):`, e);
     }
   };
 
@@ -441,7 +517,35 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   const fallbackLectura = 'Lectura canónica del día (30 min)';
   const fallbackNubes = (data.nubes || []).find((n) => !n.completed)?.text || 'Poda o avance en Nubes';
 
-  const dailyFronts: FrontTaskItem[] = [
+  const hasAtomicTasksToday =
+    dailyTasksState?.date === todayStr &&
+    Array.isArray(dailyTasksState.items) &&
+    dailyTasksState.items.length > 0;
+
+  const mapFrontKeyToDesktopCategory = (fk?: string): FrontTaskItem['category'] => {
+    if (fk === 'tren') return 'trains';
+    if (fk === 'seta') return 'sets';
+    if (fk === 'roble') return 'roble';
+    if (fk === 'leones') return 'leones';
+    if (fk === 'gimnasia') return 'workout';
+    if (fk === 'lectura') return 'read';
+    if (fk === 'nubes' || fk === 'brotes') return 'projects';
+    return 'yunque';
+  };
+
+  const dailyFronts: FrontTaskItem[] = hasAtomicTasksToday
+    ? dailyTasksState!.items
+        .filter((it) => it.block !== 1)
+        .map((item) => ({
+          id: item.id,
+          category: mapFrontKeyToDesktopCategory(item.frontKey),
+          name: item.name || 'Tarea',
+          emoji: item.emoji || '⚡',
+          taskText: item.text,
+          completed: item.completed,
+          onToggle: () => toggleDailyTask(item.id)
+        }))
+    : [
     {
       id: 'trenes-front',
       category: 'trains',
@@ -529,13 +633,13 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
   // Fija el orden inicial (pendientes primero, cumplidas al final) sin saltar al pulsar durante la sesión
   useEffect(() => {
-    if (!frontsLoaded || hasInteractedRef.current) return;
+    if ((!frontsLoaded && !tasksLoaded) || hasInteractedRef.current) return;
     const sorted = [...dailyFronts]
       .sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1))
       .map((item) => item.id);
     setOrderedIds(sorted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontsLoaded, injectedFronts?.date]);
+  }, [frontsLoaded, tasksLoaded, injectedFronts?.date, dailyTasksState?.date, dailyTasksState?.items?.length]);
 
   const sortedFronts: FrontTaskItem[] = orderedIds
     ? [
