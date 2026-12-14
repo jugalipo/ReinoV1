@@ -13,7 +13,7 @@ import { CaminosView } from './components/CaminosView';
 import { TasksHubView } from './components/TasksHubView';
 import { DesktopDashboard } from './components/DesktopDashboard';
 import { Home, Zap, Heart, Utensils, BarChart3, X, Settings, Settings as GearIcon, CalendarClock, CheckCircle2, Dumbbell, Edit2, Save, Plus, Trash2, Trophy, Train, Music, Download, Upload, LogOut, Check, Sparkles, TreeDeciduous, Map as MapIcon, Cloud, Flame, ShieldAlert, Info, RotateCw, Film, Tv, Star, ArrowLeft, BookOpen, Timer, Bike, Leaf, Sun, Snowflake } from 'lucide-react';
-import { auth, db, loginWithGoogle, logout, carteleraDb, bibliotecaDb, bosqueDb, aspavientosDb, desencadenadoDb, puertoDb } from './firebase';
+import { auth, db, loginWithGoogle, logout, carteleraDb, bibliotecaDb, bosqueDb, desencadenadoDb, puertoDb } from './firebase';
 import { collection, doc, writeBatch, onSnapshot, getDocs, getDocsFromServer, getDoc, setDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { onAuthStateChanged, User } from 'firebase/auth';
 
@@ -259,7 +259,7 @@ const ANNUAL_TRAIN_TASKS = [
   { text: "🚂 6. Álbum 10h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Selección rigurosa de las mejores fotos del año (criba estética)", "Revelado y retoque de imágenes", "Maquetación del álbum", "Enviar a imprimir ejemplar físico"] },
   { text: "☁️ 7. Confesiones 10h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Revisar entradas del año y seleccionar las reservadas a Confesiones", "Remodelar o pulir entradas previas", "Remaquetar volumen privado", "Imprimir ejemplar actualizado (destruyendo el anterior)"] },
   { text: "🦁 8. Testamento 5h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Revisar testamento, reparto patrimonial y disposiciones legales", "Revisar y actualizar cartas póstumas a seres queridos", "(Pedir cita en notaría si procede formalizar cambios)"] },
-  { text: "☁️ 9. Aspavientos 25h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Compilar y ordenar textos del año previo (app Aspavientos)", "Revisar, podar y corregir estilo como obra literaria (con El Editor)", "Integrar los Apéndices de Inventarios del año", "Maquetar volumen anual", "Enviar a imprenta y encuadernación"] },
+  { text: "☁️ 9. Aspavientos 25h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Compilar y ordenar textos del año previo (bóveda Markdown Aspavientos)", "Revisar, podar y corregir estilo como obra literaria (con El Editor)", "Integrar los Apéndices de Inventarios del año", "Maquetar volumen anual", "Enviar a imprenta y encuadernación"] },
   { text: "🚂 10. Cosas del Reino 10h", repeaterMonths: [11], annualRegime: 'arrastre' as const, subtasks: ["Actualizar catálogo de Biblioteca con Libib (escaneo físico y ubicación en cajas)", "Revisar mapa de El Reino, imprimirlo y actualizar el cuadro del salón", "Poner al día base de datos Servanda", "Actualizar láminas de diseño oficial (en Affinity)", "Poner al día el cuadro maestro del sistema"] },
   { text: "🍏 11. Reset Trimestral de Cafeína 15'", repeaterMonths: [2, 5, 8, 11], annualRegime: 'estricto' as const, subtasks: ["Comprar o aprovisionar café descafeinado de calidad ⭐ [Arranque]", "Cumplir los 7 días continuos a café 100% descafeinado (última semana de Q)"] },
   { text: "🍏 12. Peluquería 1h", repeaterMonths: [0, 2, 4, 6, 8, 10], annualRegime: 'estricto' as const, subtasks: ["Pedir cita y corte de pelo en peluquería (segunda quincena) 🦶 [Calle]"] },
@@ -1257,7 +1257,6 @@ function App() {
   const [telonBrotesChannel, setTelonBrotesChannel] = useState<keyof FriendInteractions>('person');
   const [telonBrotesTargetDay, setTelonBrotesTargetDay] = useState<'yesterday' | 'today'>(() => new Date().getHours() < 15 ? 'yesterday' : 'today');
   const [telonBrotesFilter, setTelonBrotesFilter] = useState<string>('');
-  const [formDiaryContent, setFormDiaryContent] = useState<string>('');
   const [formBitacoraContent, setFormBitacoraContent] = useState<string>('');
   const [bitacoraDateTarget, setBitacoraDateTarget] = useState<'yesterday' | 'today'>('yesterday');
   const [formEnergy, setFormEnergy] = useState<number | null>(null);
@@ -1750,57 +1749,6 @@ Ejemplo de respuesta en "text":
 
 
 
-  const saveDiaryToAspavientos = async (content: string) => {
-    if (!user) return;
-    try {
-      const metaDocRef = doc(aspavientosDb, 'metadata', 'meta');
-      const metaSnap = await getDoc(metaDocRef);
-      let lastEntryNumber = 0;
-      let totalEntries = 0;
-      let existingMeta = {};
-      
-      if (metaSnap.exists()) {
-        existingMeta = metaSnap.data();
-        lastEntryNumber = existingMeta.lastEntryNumber || 0;
-        totalEntries = existingMeta.totalEntries || 0;
-      }
-      
-      const newId = lastEntryNumber + 1;
-      const now = Date.now();
-      
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      const year = yesterday.getFullYear();
-      const month = String(yesterday.getMonth() + 1).padStart(2, '0');
-      const day = String(yesterday.getDate()).padStart(2, '0');
-      const dateStr = `${year}-${month}-${day}`;
-      
-      const entry = {
-        id: newId,
-        date: dateStr,
-        content: content,
-        palabrario: [],
-        flores: "",
-        createdAt: now,
-        updatedAt: now
-      };
-      
-      const entryDocRef = doc(aspavientosDb, 'entries', newId.toString());
-      await setDoc(entryDocRef, entry);
-      
-      const updatedMeta = {
-        ...existingMeta,
-        lastEntryNumber: newId,
-        totalEntries: totalEntries + 1,
-        lastUpdated: now
-      };
-      await setDoc(metaDocRef, updatedMeta);
-      console.log("Guardada entrada en Aspavientos:", newId, dateStr);
-    } catch (e) {
-      console.error("Error guardando en la base de datos de Aspavientos:", e);
-    }
-  };
-
   const getBitacoraTargetDateStr = (type: 'yesterday' | 'today') => {
     const d = new Date();
     if (type === 'yesterday') {
@@ -1927,7 +1875,6 @@ Ejemplo de respuesta en "text":
     setTelonBrotesFilter('');
     setTelonBrotesChannel('person');
     setTelonBrotesTargetDay(new Date().getHours() < 15 ? 'yesterday' : 'today');
-    setFormDiaryContent('');
     setFormBitacoraContent('');
     setBitacoraDateTarget(new Date().getHours() < 15 ? 'yesterday' : 'today');
     setSelectedEnergy(null);
@@ -2609,14 +2556,14 @@ Ejemplo de respuesta en "text":
                 <div className="w-full space-y-4 animate-in fade-in duration-500 max-w-sm mx-auto text-left">
                   <div className="space-y-1 text-center">
                     <h2 className="text-xl font-black text-stone-100 tracking-tighter uppercase italic">
-                      Bitácora & Aspavientos
+                      Bitácora
                     </h2>
                     <p className="text-stone-400 text-xs font-medium leading-relaxed">
-                      Pulso del día y reflexiones para el diario
+                      Pulso breve del día para la Bitácora
                     </p>
                   </div>
 
-                  {/* 1. Bitácora (Caja superior, más pequeña) */}
+                  {/* Bitácora */}
                   <div className="bg-stone-900/90 backdrop-blur-md rounded-2xl p-4 space-y-2 border border-stone-800/80 shadow-xl">
                     <div className="flex items-center justify-between">
                       <label className="text-[11px] font-black uppercase tracking-wider text-amber-400/90 flex items-center gap-1.5">
@@ -2651,23 +2598,7 @@ Ejemplo de respuesta en "text":
                       placeholder="En una o dos frases: ¿cómo fue el día anterior o cómo va hoy?..."
                       value={formBitacoraContent}
                       onChange={(e) => setFormBitacoraContent(e.target.value)}
-                      className="bg-stone-950 text-stone-200 placeholder-stone-600 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500/50 w-full min-h-[75px] resize-none transition-colors leading-relaxed"
-                    />
-                  </div>
-
-                  {/* 2. Aspavientos (Caja inferior, la existente) */}
-                  <div className="bg-stone-900/90 backdrop-blur-md rounded-2xl p-4 space-y-2 border border-stone-800/80 shadow-xl">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-black uppercase tracking-wider text-stone-300 flex items-center gap-1.5">
-                        <span>✍️</span> Aspavientos
-                      </label>
-                      <span className="text-[10px] text-stone-500 font-medium">Diario</span>
-                    </div>
-                    <textarea
-                      placeholder="Escribe aquí tus recuerdos de ayer para el diario..."
-                      value={formDiaryContent}
-                      onChange={(e) => setFormDiaryContent(e.target.value)}
-                      className="bg-stone-950 text-stone-200 placeholder-stone-600 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500/50 w-full min-h-[135px] resize-none transition-colors leading-relaxed"
+                      className="bg-stone-950 text-stone-200 placeholder-stone-600 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500/50 w-full min-h-[110px] resize-none transition-colors leading-relaxed"
                     />
                   </div>
 
@@ -2675,23 +2606,19 @@ Ejemplo de respuesta en "text":
                     type="button"
                     onClick={async () => {
                       const hasBitacora = !!formBitacoraContent.trim();
-                      const hasDiary = !!formDiaryContent.trim();
 
                       if (hasBitacora) {
                         await saveBitacoraToPuerto(formBitacoraContent.trim(), bitacoraDateTarget);
                       }
-                      if (hasDiary) {
-                        await saveDiaryToAspavientos(formDiaryContent.trim());
-                      }
 
                       // Solo si escribió algo se marca como cumplido para no volver a preguntar hoy.
-                      // Si lo dejó en blanco en ambas, no se marca lastDiaryFormDate y volverá a salir la próxima vez.
+                      // Si lo dejó en blanco, no se marca lastDiaryFormDate y volverá a salir la próxima vez.
                       const todayStr = new Date().toDateString();
                       const nextData = {
                         ...data,
-                        ...(hasBitacora || hasDiary ? { lastDiaryFormDate: todayStr } : {})
+                        ...(hasBitacora ? { lastDiaryFormDate: todayStr } : {})
                       };
-                      if (hasBitacora || hasDiary) {
+                      if (hasBitacora) {
                         setData(nextData);
                       }
                       advanceToNextTelonStep(nextData);

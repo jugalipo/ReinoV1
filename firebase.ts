@@ -21,7 +21,6 @@ export const db = initializeFirestore(app, {
 export const carteleraDb = getFirestore(app, "cartelera");
 export const bibliotecaDb = getFirestore(app, "biblioteca");
 export const bosqueDb = getFirestore(app, "sir-salud");
-export const aspavientosDb = getFirestore(app, "aspavientos");
 export const desencadenadoDb = getFirestore(app, "desencadenado");
 export const puertoDb = getFirestore(app, "puerto");
 
