@@ -4,6 +4,7 @@ import { X, ChevronLeft, ChevronRight, Timer } from 'lucide-react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { getCanonicalHunoShortcut } from '../App';
+import { TasksProgressIndex } from './TasksProgressIndex';
 
 interface TasksHubViewProps {
   data: AppData;
@@ -804,6 +805,47 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
     });
   };
 
+  // Salto directo desde el índice rápido a cualquier tarjeta sin romper el bucle circular
+  const jumpToTaskById = useCallback((taskId: string) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const targetDomIndex = orderedFronts.findIndex(item => item.id === taskId);
+    if (targetDomIndex === -1) return;
+
+    const slides = Array.from(track.children) as HTMLElement[];
+    const targetSlide = slides[targetDomIndex];
+    if (!targetSlide) return;
+
+    isParkingRef.current = true;
+    const prevSnap = track.style.scrollSnapType;
+    const prevBehavior = track.style.scrollBehavior;
+
+    track.style.scrollSnapType = 'none';
+    track.style.scrollBehavior = 'auto';
+
+    if (shouldLoop) {
+      track.style.setProperty('--current', String(targetDomIndex));
+    }
+
+    track.scrollLeft = targetSlide.offsetLeft;
+
+    track.style.scrollSnapType = prevSnap;
+    track.style.scrollBehavior = prevBehavior;
+
+    pendingTargetIndexRef.current = null;
+    settledIndexRef.current = targetDomIndex;
+    setCurrentIndex(targetDomIndex);
+
+    const item = orderedFronts[targetDomIndex];
+    if (item) {
+      setAnnouncement(`Tarea ${targetDomIndex + 1} de ${slideCount}: ${item.taskText}`);
+    }
+
+    requestAnimationFrame(() => {
+      isParkingRef.current = false;
+    });
+  }, [orderedFronts, shouldLoop, slideCount]);
+
   // Metas semanales para el recuadro colapsable superior
   const weeklyLeones = data.weeklyGoals?.leones?.text?.trim() || 'Subir voluminoso Wallapop';
   const weeklyRoble = data.weeklyGoals?.forjas?.text?.trim() || 'Estatutos CBT PDF';
@@ -1019,13 +1061,14 @@ export const TasksHubView: React.FC<TasksHubViewProps> = ({
         </p>
       </section>
 
-      {/* Pie minimalista: icono del temporizador de 3 minutos */}
-      <div className="flex flex-col items-center gap-2 pt-2 mt-auto shrink-0">
-        {slideCount > 1 && (
-          <span className="text-[11px] font-mono text-stone-600 select-none" aria-hidden="true">
-            {currentIndex + 1} / {slideCount}
-          </span>
-        )}
+      {/* Pie minimalista: barra segmentada clicable (índice rápido) + temporizador de 3 minutos */}
+      <div className="flex flex-col items-center gap-2 pt-2 mt-auto shrink-0 w-full">
+        <TasksProgressIndex
+          items={orderedFronts}
+          currentIndex={currentIndex}
+          onSelectId={jumpToTaskById}
+          className="max-w-sm"
+        />
         <button
           type="button"
           onClick={toggleTimer}

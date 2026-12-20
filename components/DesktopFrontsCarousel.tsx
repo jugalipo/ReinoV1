@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, Timer } from 'lucide-react';
+import { TasksProgressIndex } from './TasksProgressIndex';
 
 export interface DesktopFrontItem {
   id: string;
@@ -16,6 +17,7 @@ interface DesktopFrontsCarouselProps {
 
 export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ items }) => {
   const trackRef = useRef<HTMLDivElement>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
   const [announcement, setAnnouncement] = useState('');
   const settledIndexRef = useRef(0);
   const pendingTargetRef = useRef<number | null>(null);
@@ -110,6 +112,17 @@ export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ it
 
   const slideCount = items.length;
 
+  useEffect(() => {
+    if (slideCount === 0) {
+      setCurrentIndex(0);
+      settledIndexRef.current = 0;
+    } else if (currentIndex >= slideCount) {
+      const clamped = slideCount - 1;
+      setCurrentIndex(clamped);
+      settledIndexRef.current = clamped;
+    }
+  }, [slideCount, currentIndex]);
+
   const getCurrentIndex = useCallback((): number => {
     const track = trackRef.current;
     if (!track || slideCount === 0) return 0;
@@ -128,6 +141,7 @@ export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ it
     const handleSettled = () => {
       const idx = getCurrentIndex();
       pendingTargetRef.current = null;
+      setCurrentIndex(idx);
       if (idx !== settledIndexRef.current) {
         settledIndexRef.current = idx;
         const item = items[idx];
@@ -169,6 +183,7 @@ export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ it
     if (!targetSlide) return;
 
     pendingTargetRef.current = targetIndex;
+    setCurrentIndex(targetIndex);
 
     const prefersReduced =
       typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -177,6 +192,34 @@ export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ it
       behavior: prefersReduced ? 'auto' : 'smooth'
     });
   };
+
+  const jumpToTaskById = useCallback((taskId: string) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const targetIndex = items.findIndex(item => item.id === taskId);
+    if (targetIndex === -1) return;
+
+    const targetSlide = track.children[targetIndex] as HTMLElement | undefined;
+    if (!targetSlide) return;
+
+    const prevSnap = track.style.scrollSnapType;
+    const prevBehavior = track.style.scrollBehavior;
+
+    track.style.scrollSnapType = 'none';
+    track.style.scrollBehavior = 'auto';
+    track.scrollLeft = targetSlide.offsetLeft;
+    track.style.scrollSnapType = prevSnap;
+    track.style.scrollBehavior = prevBehavior;
+
+    pendingTargetRef.current = null;
+    settledIndexRef.current = targetIndex;
+    setCurrentIndex(targetIndex);
+
+    const item = items[targetIndex];
+    if (item) {
+      setAnnouncement(`Tarea ${targetIndex + 1} de ${slideCount}: ${item.taskText}`);
+    }
+  }, [items, slideCount]);
 
   // Geometría del círculo SVG grande (176x176 px, r=78)
   const ringRadius = 78;
@@ -293,8 +336,14 @@ export const DesktopFrontsCarousel: React.FC<DesktopFrontsCarouselProps> = ({ it
         </div>
       </div>
 
-      {/* Botón circular del temporizador de 3 minutos centrado abajo */}
-      <div className="flex items-center justify-center pt-2.5 shrink-0">
+      {/* Pie: barra segmentada clicable (índice rápido) + temporizador de 3 minutos */}
+      <div className="flex flex-col items-center gap-1.5 pt-2 shrink-0 w-full">
+        <TasksProgressIndex
+          items={items}
+          currentIndex={currentIndex}
+          onSelectId={jumpToTaskById}
+          className="max-w-md"
+        />
         <button
           type="button"
           onClick={toggleTimer}
