@@ -74,7 +74,7 @@ interface DailyFrontsState {
 
 interface FrontTaskItem {
   id: string;
-  category: 'trains' | 'sets' | 'roble' | 'yunque' | 'leones' | 'projects' | 'workout' | 'read';
+  category: 'foco' | 'trains' | 'sets' | 'roble' | 'yunque' | 'leones' | 'projects' | 'workout' | 'read';
   name: string;
   emoji: string;
   taskText: string;
@@ -258,7 +258,9 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
   const toggleDailyFocus = async () => {
     if (!dailyFocus) return;
+    hasInteractedRef.current = true;
     const nextCompleted = !dailyFocus.completed;
+    setDailyFocus((prev) => (prev ? { ...prev, completed: nextCompleted } : prev));
     try {
       const focusRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_focus');
       await setDoc(
@@ -301,6 +303,16 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     if (target.hunoId) {
       const anyForHuno = nextItems.some((it) => it.hunoId === target.hunoId && it.completed);
       syncHunoState(anyForHuno, (h) => h.id === target.hunoId);
+    }
+
+    if (target.block === 1 && dailyFocus && dailyFocus.date === todayStr) {
+      setDailyFocus((prev) => (prev ? { ...prev, completed: nextCompleted } : prev));
+      try {
+        const focusRef = doc(db, 'users', 'rrhzO4FVdwNTQW4DiVsJYBsuLbK2', 'habits', 'daily_focus');
+        await setDoc(focusRef, { ...dailyFocus, completed: nextCompleted, updatedAt: Date.now() }, { merge: true });
+      } catch (e) {
+        console.error('Error syncing daily_focus from daily_tasks:', e);
+      }
     }
 
     try {
@@ -517,12 +529,14 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   const fallbackLectura = 'Lectura canónica del día (30 min)';
   const fallbackNubes = (data.nubes || []).find((n) => !n.completed)?.text || 'Poda o avance en Nubes';
 
+  const isFocusFromToday = dailyFocus?.date === todayStr;
   const hasAtomicTasksToday =
     dailyTasksState?.date === todayStr &&
     Array.isArray(dailyTasksState.items) &&
     dailyTasksState.items.length > 0;
 
-  const mapFrontKeyToDesktopCategory = (fk?: string): FrontTaskItem['category'] => {
+  const mapFrontKeyToDesktopCategory = (fk?: string, block?: number): FrontTaskItem['category'] => {
+    if (block === 1 || fk === 'foco') return 'foco';
     if (fk === 'tren') return 'trains';
     if (fk === 'seta') return 'sets';
     if (fk === 'roble') return 'roble';
@@ -534,18 +548,27 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   };
 
   const dailyFronts: FrontTaskItem[] = hasAtomicTasksToday
-    ? dailyTasksState!.items
-        .filter((it) => it.block !== 1)
-        .map((item) => ({
-          id: item.id,
-          category: mapFrontKeyToDesktopCategory(item.frontKey),
-          name: item.name || 'Tarea',
-          emoji: item.emoji || '⚡',
-          taskText: item.text,
-          completed: item.completed,
-          onToggle: () => toggleDailyTask(item.id)
-        }))
+    ? dailyTasksState!.items.map((item) => ({
+        id: item.id,
+        category: mapFrontKeyToDesktopCategory(item.frontKey, item.block),
+        name: item.name || 'Tarea',
+        emoji: item.emoji || '⚡',
+        taskText: item.text,
+        completed: item.completed,
+        notes: item.block === 1 ? 'Ineludible de hoy' : undefined,
+        onToggle: () => toggleDailyTask(item.id)
+      }))
     : [
+    ...(dailyFocus && isFocusFromToday ? [{
+      id: 'foco-diario',
+      category: 'foco' as const,
+      name: 'Foco Diario',
+      emoji: '⚡',
+      taskText: dailyFocus.text || 'Sin foco establecido',
+      completed: dailyFocus.completed,
+      notes: 'Ineludible de hoy',
+      onToggle: toggleDailyFocus
+    }] : []),
     {
       id: 'trenes-front',
       category: 'trains',
@@ -648,7 +671,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     const timer = setTimeout(computeOrder, 450);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontsLoaded, tasksLoaded, injectedFronts?.date, dailyTasksState?.date, completedSignature]);
+  }, [frontsLoaded, tasksLoaded, dailyFocus?.date, injectedFronts?.date, dailyTasksState?.date, completedSignature]);
 
   const sortedFronts: FrontTaskItem[] = orderedIds
     ? [
@@ -900,52 +923,9 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
           </div>
         </div>
 
-        {/* FILA 2 DE CABECERA: Foco del Día + 3 Metas Semanales en 4 columnas limpias sin solapamiento */}
-        <div className="grid grid-cols-4 gap-2.5 pt-2 border-t border-stone-800/80">
-          {/* Col 1: Foco Ineludible del Día */}
-          <div
-            onClick={() => dailyFocus && toggleDailyFocus()}
-            className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all min-w-0 ${
-              dailyFocus ? 'cursor-pointer' : ''
-            } ${
-              dailyFocus?.completed
-                ? 'bg-stone-950/50 border-stone-800 opacity-60'
-                : 'bg-gradient-to-r from-amber-950/40 via-stone-950/90 to-stone-950/90 border-amber-500/40 shadow-sm'
-            }`}
-            title="Foco Ineludible de Hoy"
-          >
-            <span className="text-lg select-none shrink-0">⚡</span>
-            <div className="flex-1 min-w-0">
-              <span className="block text-[9px] font-black uppercase tracking-widest text-amber-400 leading-none mb-0.5">
-                Foco del Día
-              </span>
-              <p
-                className={`text-xs font-bold truncate ${
-                  dailyFocus?.completed ? 'line-through text-stone-500' : 'text-stone-100'
-                }`}
-              >
-                {dailyFocus?.text || 'Sin foco asignado hoy'}
-              </p>
-            </div>
-            {dailyFocus && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleDailyFocus();
-                }}
-                className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                  dailyFocus.completed
-                    ? 'bg-emerald-600 border-emerald-600 text-white'
-                    : 'border-stone-700 hover:border-amber-400 bg-stone-900'
-                }`}
-              >
-                {dailyFocus.completed && <Check className="w-3 h-3 text-white stroke-[3]" />}
-              </button>
-            )}
-          </div>
-
-          {/* Col 2: Meta Semanal Leones */}
+        {/* FILA 2 DE CABECERA: 3 Metas Semanales en 3 columnas limpias sin solapamiento */}
+        <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-stone-800/80">
+          {/* Col 1: Meta Semanal Leones */}
           <div
             onClick={() => toggleWeeklyGoal('leones')}
             className={`px-3 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-all active:scale-95 min-w-0 ${
